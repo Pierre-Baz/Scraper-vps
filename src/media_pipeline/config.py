@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from os import getenv
+from pathlib import Path
+from typing import Any
+
+import yaml
+from dotenv import load_dotenv
+
+
+@dataclass(slots=True)
+class LegalConfig:
+    require_explicit_permission: bool
+    permission_acknowledged: bool
+
+
+@dataclass(slots=True)
+class PathsConfig:
+    incoming: Path
+    processing: Path
+    ready: Path
+    uploaded: Path
+    failed: Path
+    database: Path
+    log_file: Path
+
+
+@dataclass(slots=True)
+class TelegramBotConfig:
+    allowed_updates: list[str]
+
+
+@dataclass(slots=True)
+class TelegramUserConfig:
+    session_name: str
+
+
+@dataclass(slots=True)
+class TelegramConfig:
+    mode: str
+    channel: str
+    include_documents: bool
+    polling_interval_seconds: int
+    poll_batch_size: int
+    bot: TelegramBotConfig
+    user: TelegramUserConfig
+
+
+@dataclass(slots=True)
+class TranscodeConfig:
+    enabled: bool
+    format: str
+    max_parallel: int
+
+
+@dataclass(slots=True)
+class ProcessingConfig:
+    extract_metadata: bool
+    generate_thumbnail: bool
+    thumbnail_second: int
+    transcode: TranscodeConfig
+
+
+@dataclass(slots=True)
+class WorkersConfig:
+    max_concurrent_downloads: int
+    max_concurrent_uploads: int
+    max_retries: int
+    retry_base_seconds: int
+    retry_max_seconds: int
+    scheduler_interval_seconds: int
+    archive_after_upload: bool
+    dedupe_by_sha256: bool
+
+
+@dataclass(slots=True)
+class LoggingConfig:
+    level: str
+    health_interval_minutes: int
+
+
+@dataclass(slots=True)
+class S3Config:
+    bucket: str
+    region: str
+    endpoint_url: str | None
+    public_base_url: str | None
+    access_key_id: str
+    secret_access_key: str
+
+
+@dataclass(slots=True)
+class BunnyStreamConfig:
+    library_id: int
+    api_key: str
+    collection_id: str | None
+    playback_base_url: str
+
+
+@dataclass(slots=True)
+class CdnConfig:
+    adapter: str
+    key_prefix: str
+    s3: S3Config | None
+    bunny_stream: BunnyStreamConfig | None
+
+
+@dataclass(slots=True)
+class TelegramSecrets:
+    bot_token: str | None
+    api_id: int | None
+    api_hash: str | None
+    session_override: str | None
+
+
+@dataclass(slots=True)
+class AppConfig:
+    project_root: Path
+    env_file: Path
+    legal: LegalConfig
+    paths: PathsConfig
+    telegram: TelegramConfig
+    processing: ProcessingConfig
+    workers: WorkersConfig
+    logging: LoggingConfig
+    cdn: CdnConfig
+    telegram_secrets: TelegramSecrets
+
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "legal": {
+        "require_explicit_permission": True,
+        "permission_acknowledged": False,
+    },
+    "paths": {
+        "incoming": "incoming",
+        "processing": "processing",
+        "ready": "ready",
+        "uploaded": "uploaded",
+        "failed": "failed",
+        "database": "pipeline.db",
+        "log_file": "pipeline.log",
+    },
+    "telegram": {
+        "mode": "bot",
+        "channel": "",
+        "include_documents": True,
+        "polling_interval_seconds": 10,
+        "poll_batch_size": 100,
+        "bot": {"allowed_updates": ["channel_post"]},
+        "user": {"session_name": "media_pipeline"},
+    },
+    "processing": {
+        "extract_metadata": True,
+        "generate_thumbnail": True,
+        "thumbnail_second": 2,
+        "transcode": {
+            "enabled": False,
+            "format": "mp4",
+            "max_parallel": 1,
+        },
+    },
+    "workers": {
+        "max_concurrent_downloads": 2,
+        "max_concurrent_uploads": 2,
+        "max_retries": 5,
+        "retry_base_seconds": 5,
+        "retry_max_seconds": 1800,
+        "scheduler_interval_seconds": 2,
+        "archive_after_upload": True,
+        "dedupe_by_sha256": False,
+    },
+    "logging": {
+        "level": "INFO",
+        "health_interval_minutes": 5,
+    },
+    "cdn": {
+        "adapter": "bunny_stream",
+        "key_prefix": "media",
+    },
+}
+
+
+def _merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = _merge_dicts(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _require_env(name: str, optional: bool = False) -> str | None:
+    value = getenv(name)
+    if value:
+        return value
+    if optional:
+        return None
+    raise ValueError(f"Missing required environment variable: {name}")
+
+
+def _as_positive_int(value: Any, field_name: str) -> int:
+    int_value = int(value)
+    if int_value <= 0:
+        raise ValueError(f"{field_name} must be > 0")
+    return int_value
+
+
+def load_app_config(
+    config_path: Path,
+    env_path: Path | None = None,
+    *,
+    enforce_legal_gate: bool = True,
+    require_runtime_secrets: bool = True,
+) -> AppConfig:
+    config_path = config_path.resolve()
+    project_root = config_path.parent
+    raw_from_file: dict[str, Any] = {}
+    if config_path.exists():
+        loaded = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        if not isinstance(loaded, dict):
+            raise ValueError("config.yaml must contain a YAML object at top level")
+        raw_from_file = loaded
+
+    merged = _merge_dicts(DEFAULT_CONFIG, raw_from_file)
+
+    effective_env_path = (env_path or (project_root / ".env")).resolve()
+    if effective_env_path.exists():
+        load_dotenv(effective_env_path)
+
+    legal_data = merged["legal"]
+    legal = LegalConfig(
+        require_explicit_permission=bool(legal_data.get("require_explicit_permission", True)),
+        permission_acknowledged=bool(legal_data.get("permission_acknowledged", False)),
+    )
+    if enforce_legal_gate and legal.require_explicit_permission and not legal.permission_acknowledged:
+        raise ValueError(
+            "Legal gate is not acknowledged. Set legal.permission_acknowledged=true in config.yaml "
+            "only if you own/admin the channel or have explicit redistribution permission."
+        )
+
+    path_data = merged["paths"]
+    paths = PathsConfig(
+        incoming=(project_root / path_data["incoming"]).resolve(),
+        processing=(project_root / path_data["processing"]).resolve(),
+        ready=(project_root / path_data["ready"]).resolve(),
+        uploaded=(project_root / path_data["uploaded"]).resolve(),
+        failed=(project_root / path_data["failed"]).resolve(),
+        database=(project_root / path_data["database"]).resolve(),
+        log_file=(project_root / path_data["log_file"]).resolve(),
+    )
+
+    telegram_data = merged["telegram"]
+    mode = str(telegram_data.get("mode", "bot")).lower().strip()
+    if mode not in {"bot", "user"}:
+        raise ValueError("telegram.mode must be 'bot' or 'user'")
+    channel = str(telegram_data.get("channel", "")).strip()
+    if not channel:
+        raise ValueError("telegram.channel is required")
+    telegram = TelegramConfig(
+        mode=mode,
+        channel=channel,
+        include_documents=bool(telegram_data.get("include_documents", True)),
+        polling_interval_seconds=_as_positive_int(
+            telegram_data.get("polling_interval_seconds", 10), "telegram.polling_interval_seconds"
+        ),
+        poll_batch_size=_as_positive_int(telegram_data.get("poll_batch_size", 100), "telegram.poll_batch_size"),
+        bot=TelegramBotConfig(allowed_updates=list(telegram_data.get("bot", {}).get("allowed_updates", ["channel_post"]))),
+        user=TelegramUserConfig(session_name=str(telegram_data.get("user", {}).get("session_name", "media_pipeline"))),
+    )
+
+    transcode_data = merged["processing"]["transcode"]
+    transcode = TranscodeConfig(
+        enabled=bool(transcode_data.get("enabled", False)),
+        format=str(transcode_data.get("format", "mp4")).lower(),
+        max_parallel=_as_positive_int(transcode_data.get("max_parallel", 1), "processing.transcode.max_parallel"),
+    )
+    if transcode.format not in {"mp4", "hls"}:
+        raise ValueError("processing.transcode.format must be 'mp4' or 'hls'")
+    processing = ProcessingConfig(
+        extract_metadata=bool(merged["processing"].get("extract_metadata", True)),
+        generate_thumbnail=bool(merged["processing"].get("generate_thumbnail", True)),
+        thumbnail_second=int(merged["processing"].get("thumbnail_second", 2)),
+        transcode=transcode,
+    )
+
+    worker_data = merged["workers"]
+    workers = WorkersConfig(
+        max_concurrent_downloads=_as_positive_int(worker_data.get("max_concurrent_downloads", 2), "workers.max_concurrent_downloads"),
+        max_concurrent_uploads=_as_positive_int(worker_data.get("max_concurrent_uploads", 2), "workers.max_concurrent_uploads"),
+        max_retries=int(worker_data.get("max_retries", 5)),
+        retry_base_seconds=_as_positive_int(worker_data.get("retry_base_seconds", 5), "workers.retry_base_seconds"),
+        retry_max_seconds=_as_positive_int(worker_data.get("retry_max_seconds", 1800), "workers.retry_max_seconds"),
+        scheduler_interval_seconds=_as_positive_int(
+            worker_data.get("scheduler_interval_seconds", 2), "workers.scheduler_interval_seconds"
+        ),
+        archive_after_upload=bool(worker_data.get("archive_after_upload", True)),
+        dedupe_by_sha256=bool(worker_data.get("dedupe_by_sha256", False)),
+    )
+
+    logging_cfg = LoggingConfig(
+        level=str(merged["logging"].get("level", "INFO")).upper(),
+        health_interval_minutes=_as_positive_int(
+            merged["logging"].get("health_interval_minutes", 5), "logging.health_interval_minutes"
+        ),
+    )
+
+    cdn_data = merged["cdn"]
+    cdn_adapter = str(cdn_data.get("adapter", "bunny_stream")).lower()
+    s3_cfg: S3Config | None = None
+    bunny_cfg: BunnyStreamConfig | None = None
+    if cdn_adapter == "s3":
+        bucket = _require_env("CDN_S3_BUCKET") if require_runtime_secrets else getenv("CDN_S3_BUCKET", "")
+        access_key = (
+            _require_env("CDN_S3_ACCESS_KEY_ID")
+            if require_runtime_secrets
+            else getenv("CDN_S3_ACCESS_KEY_ID", "")
+        )
+        secret_key = (
+            _require_env("CDN_S3_SECRET_ACCESS_KEY")
+            if require_runtime_secrets
+            else getenv("CDN_S3_SECRET_ACCESS_KEY", "")
+        )
+        s3_cfg = S3Config(
+            bucket=bucket,
+            region=getenv("CDN_S3_REGION", "us-east-1"),
+            endpoint_url=_require_env("CDN_S3_ENDPOINT_URL", optional=True),
+            public_base_url=_require_env("CDN_S3_PUBLIC_BASE_URL", optional=True),
+            access_key_id=access_key,
+            secret_access_key=secret_key,
+        )
+    elif cdn_adapter == "bunny_stream":
+        if require_runtime_secrets:
+            library_id = _as_positive_int(_require_env("BUNNY_STREAM_LIBRARY_ID"), "BUNNY_STREAM_LIBRARY_ID")
+            api_key = _require_env("BUNNY_STREAM_API_KEY")
+        else:
+            library_id = int(getenv("BUNNY_STREAM_LIBRARY_ID", "0") or 0)
+            api_key = getenv("BUNNY_STREAM_API_KEY", "")
+        bunny_cfg = BunnyStreamConfig(
+            library_id=library_id,
+            api_key=api_key,
+            collection_id=_require_env("BUNNY_STREAM_COLLECTION_ID", optional=True),
+            playback_base_url=getenv("BUNNY_STREAM_PLAYBACK_BASE_URL", "https://iframe.mediadelivery.net/embed"),
+        )
+        if processing.transcode.enabled and processing.transcode.format == "hls":
+            raise ValueError(
+                "Bunny Stream adapter does not accept local HLS bundle uploads. "
+                "Disable HLS transcode or use MP4/no-transcode output."
+            )
+    else:
+        raise ValueError("cdn.adapter must be 'bunny_stream' or 's3'")
+
+    cdn = CdnConfig(
+        adapter=cdn_adapter,
+        key_prefix=str(cdn_data.get("key_prefix", "media")),
+        s3=s3_cfg,
+        bunny_stream=bunny_cfg,
+    )
+
+    bot_token = _require_env("TELEGRAM_BOT_TOKEN", optional=True) if require_runtime_secrets else getenv("TELEGRAM_BOT_TOKEN")
+    api_id_raw = _require_env("TELETHON_API_ID", optional=True) if require_runtime_secrets else getenv("TELETHON_API_ID")
+    api_id: int | None = None
+    if api_id_raw:
+        api_id = int(api_id_raw)
+    api_hash = _require_env("TELETHON_API_HASH", optional=True) if require_runtime_secrets else getenv("TELETHON_API_HASH")
+    session_override = _require_env("TELETHON_SESSION", optional=True) if require_runtime_secrets else getenv("TELETHON_SESSION")
+    telegram_secrets = TelegramSecrets(
+        bot_token=bot_token,
+        api_id=api_id,
+        api_hash=api_hash,
+        session_override=session_override,
+    )
+    if require_runtime_secrets and mode == "bot" and not telegram_secrets.bot_token:
+        raise ValueError("TELEGRAM_BOT_TOKEN is required in bot mode")
+    if require_runtime_secrets and mode == "user" and (not telegram_secrets.api_id or not telegram_secrets.api_hash):
+        raise ValueError("TELETHON_API_ID and TELETHON_API_HASH are required in user mode")
+
+    return AppConfig(
+        project_root=project_root,
+        env_file=effective_env_path,
+        legal=legal,
+        paths=paths,
+        telegram=telegram,
+        processing=processing,
+        workers=workers,
+        logging=logging_cfg,
+        cdn=cdn,
+        telegram_secrets=telegram_secrets,
+    )
+
+
+def ensure_directories(cfg: AppConfig) -> None:
+    for folder in [cfg.paths.incoming, cfg.paths.processing, cfg.paths.ready, cfg.paths.uploaded, cfg.paths.failed]:
+        folder.mkdir(parents=True, exist_ok=True)

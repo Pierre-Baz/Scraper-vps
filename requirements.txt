@@ -1,0 +1,6 @@
+boto3==1.40.13
+python-dotenv==1.2.1
+PyYAML==6.0.3
+requests==2.32.5
+Telethon==1.42.0
+pytest==8.4.2

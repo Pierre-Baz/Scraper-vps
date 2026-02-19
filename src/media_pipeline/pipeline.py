@@ -1,0 +1,394 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from pathlib import Path
+from typing import Any
+
+from .cdn.base import CdnAdapter
+from .config import AppConfig
+from .db import PipelineDB
+from .logging_utils import kv_event
+from .processing import MediaProcessor
+from .telegram.base import TelegramSource
+from .types import JobStatus
+from .utils import build_remote_key, sanitize_filename
+
+
+class PipelineRunner:
+    def __init__(
+        self,
+        *,
+        cfg: AppConfig,
+        db: PipelineDB,
+        source: TelegramSource,
+        processor: MediaProcessor,
+        cdn_adapter: CdnAdapter,
+        logger: logging.Logger,
+    ) -> None:
+        self._cfg = cfg
+        self._db = db
+        self._source = source
+        self._processor = processor
+        self._cdn = cdn_adapter
+        self._logger = logger
+        self._download_queue: asyncio.Queue[int] = asyncio.Queue(maxsize=max(10, cfg.workers.max_concurrent_downloads * 4))
+        self._upload_queue: asyncio.Queue[int] = asyncio.Queue(maxsize=max(10, cfg.workers.max_concurrent_uploads * 4))
+        self._queued_new: set[int] = set()
+        self._queued_ready: set[int] = set()
+
+    async def run_forever(self) -> None:
+        tasks = [
+            asyncio.create_task(self._watcher_loop(), name="watcher"),
+            asyncio.create_task(self._scheduler_loop(), name="scheduler"),
+            asyncio.create_task(self._health_loop(), name="health"),
+        ]
+        for idx in range(self._cfg.workers.max_concurrent_downloads):
+            tasks.append(asyncio.create_task(self._download_worker(idx), name=f"download-{idx}"))
+        for idx in range(self._cfg.workers.max_concurrent_uploads):
+            tasks.append(asyncio.create_task(self._upload_worker(idx), name=f"upload-{idx}"))
+
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self._source.close()
+            self._cdn.close()
+
+    async def backfill_once(self, limit: int) -> int:
+        messages = await self._source.backfill(limit=limit)
+        inserted = 0
+        for media in messages:
+            _, created = self._db.insert_media_job(media)
+            if created:
+                inserted += 1
+        self._logger.info(kv_event("backfill_complete", requested=limit, seen=len(messages), inserted=inserted))
+        return inserted
+
+    async def _watcher_loop(self) -> None:
+        interval = self._cfg.telegram.polling_interval_seconds
+        while True:
+            try:
+                messages = await self._source.poll_new_media(limit=self._cfg.telegram.poll_batch_size)
+                inserted = 0
+                for media in messages:
+                    job_id, created = self._db.insert_media_job(media)
+                    if created:
+                        inserted += 1
+                        self._logger.info(
+                            kv_event(
+                                "job_enqueued",
+                                job_id=job_id,
+                                telegram_message_id=media.message_id,
+                                filename=media.filename,
+                            )
+                        )
+                if inserted:
+                    self._logger.info(kv_event("watcher_batch", received=len(messages), inserted=inserted))
+            except Exception as exc:  # noqa: BLE001
+                self._logger.exception("watcher_error %s", str(exc))
+            await asyncio.sleep(interval)
+
+    async def _scheduler_loop(self) -> None:
+        while True:
+            try:
+                await self._queue_due_jobs()
+            except Exception as exc:  # noqa: BLE001
+                self._logger.exception("scheduler_error %s", str(exc))
+            await asyncio.sleep(self._cfg.workers.scheduler_interval_seconds)
+
+    async def _queue_due_jobs(self) -> None:
+        new_limit = self._cfg.workers.max_concurrent_downloads * 4
+        ready_limit = self._cfg.workers.max_concurrent_uploads * 4
+
+        for job_id in self._db.get_due_job_ids(JobStatus.NEW, new_limit):
+            if job_id in self._queued_new:
+                continue
+            await self._download_queue.put(job_id)
+            self._queued_new.add(job_id)
+
+        for job_id in self._db.get_due_job_ids(JobStatus.READY, ready_limit):
+            if job_id in self._queued_ready:
+                continue
+            await self._upload_queue.put(job_id)
+            self._queued_ready.add(job_id)
+
+    async def _download_worker(self, worker_id: int) -> None:
+        while True:
+            job_id = await self._download_queue.get()
+            try:
+                await self._handle_download_stage(job_id=job_id, worker_id=worker_id)
+            finally:
+                self._queued_new.discard(job_id)
+                self._download_queue.task_done()
+
+    async def _upload_worker(self, worker_id: int) -> None:
+        while True:
+            job_id = await self._upload_queue.get()
+            try:
+                await self._handle_upload_stage(job_id=job_id, worker_id=worker_id)
+            finally:
+                self._queued_ready.discard(job_id)
+                self._upload_queue.task_done()
+
+    async def _handle_download_stage(self, *, job_id: int, worker_id: int) -> None:
+        job = self._db.get_job(job_id)
+        if not job or job["status"] != JobStatus.NEW.value:
+            return
+        self._transition(job, JobStatus.PROCESSING)
+
+        try:
+            downloaded_path = await self._source.download_media(job, self._cfg.paths.incoming)
+            local_size = int(downloaded_path.stat().st_size) if downloaded_path.exists() else job.get("file_size")
+            self._transition(
+                self._db.get_job(job_id) or job,
+                JobStatus.DOWNLOADED,
+                extra_fields={
+                    "local_path": str(downloaded_path),
+                    "file_size": local_size,
+                },
+            )
+
+            processed = await self._processor.process_file(downloaded_path, self._db.get_job(job_id) or job)
+            duplicate_url: str | None = None
+            duplicate_key: str | None = None
+            if self._cfg.workers.dedupe_by_sha256 and processed.sha256:
+                duplicate = self._db.find_uploaded_by_sha256(processed.sha256, exclude_job_id=job_id)
+                if duplicate:
+                    duplicate_url = duplicate.get("cdn_url")
+                    duplicate_key = duplicate.get("cdn_object_key")
+
+            if duplicate_url and duplicate_key:
+                self._transition(
+                    self._db.get_job(job_id) or job,
+                    JobStatus.UPLOADED,
+                    last_error=None,
+                    extra_fields={
+                        "processed_path": str(processed.output_path),
+                        "bundle_dir": str(processed.bundle_dir) if processed.bundle_dir else None,
+                        "thumbnail_path": str(processed.thumbnail_path) if processed.thumbnail_path else None,
+                        "sha256": processed.sha256,
+                        "file_size": processed.file_size,
+                        "duration": processed.duration,
+                        "width": processed.width,
+                        "height": processed.height,
+                        "cdn_url": duplicate_url,
+                        "cdn_object_key": duplicate_key,
+                    },
+                )
+                self._logger.info(kv_event("upload_skipped_duplicate", job_id=job_id, worker=worker_id))
+                if self._cfg.workers.archive_after_upload:
+                    await self._archive_artifact(processed.bundle_dir or processed.output_path, job_id)
+                return
+
+            self._transition(
+                self._db.get_job(job_id) or job,
+                JobStatus.READY,
+                last_error=None,
+                extra_fields={
+                    "processed_path": str(processed.output_path),
+                    "bundle_dir": str(processed.bundle_dir) if processed.bundle_dir else None,
+                    "thumbnail_path": str(processed.thumbnail_path) if processed.thumbnail_path else None,
+                    "sha256": processed.sha256,
+                    "file_size": processed.file_size,
+                    "duration": processed.duration,
+                    "width": processed.width,
+                    "height": processed.height,
+                    "next_attempt_at": None,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            await self._handle_failure(job_id=job_id, retry_to=JobStatus.NEW, stage="download", exc=exc)
+
+    async def _handle_upload_stage(self, *, job_id: int, worker_id: int) -> None:
+        job = self._db.get_job(job_id)
+        if not job or job["status"] != JobStatus.READY.value:
+            return
+        self._transition(job, JobStatus.UPLOADING, last_error=None)
+
+        try:
+            latest = self._db.get_job(job_id) or job
+            bundle_dir_raw = latest.get("bundle_dir")
+            if bundle_dir_raw:
+                if self._cfg.cdn.adapter == "bunny_stream":
+                    raise RuntimeError(
+                        "Bunny Stream adapter does not support uploading local HLS bundles. "
+                        "Set processing.transcode.enabled=false or format=mp4."
+                    )
+                bundle_dir = Path(bundle_dir_raw)
+                if not bundle_dir.exists():
+                    raise FileNotFoundError(f"HLS bundle directory not found: {bundle_dir}")
+                url, object_key = await self._upload_bundle(latest, bundle_dir)
+                archive_target: Path = bundle_dir
+            else:
+                path_raw = latest.get("processed_path") or latest.get("local_path")
+                if not path_raw:
+                    raise RuntimeError("No file path available for upload")
+                file_path = Path(path_raw)
+                if not file_path.exists():
+                    raise FileNotFoundError(f"Upload file not found: {file_path}")
+                remote_key = build_remote_key(
+                    self._cfg.cdn.key_prefix,
+                    int(latest["telegram_message_id"]),
+                    file_path.name,
+                )
+                metadata = self._build_upload_metadata(latest)
+                result = await asyncio.to_thread(self._cdn.upload_file, file_path, remote_key, metadata)
+                url = result.public_url
+                object_key = result.cdn_id or remote_key
+                archive_target = file_path
+
+            self._transition(
+                self._db.get_job(job_id) or job,
+                JobStatus.UPLOADED,
+                last_error=None,
+                extra_fields={
+                    "cdn_url": url,
+                    "cdn_object_key": object_key,
+                    "next_attempt_at": None,
+                },
+            )
+            self._logger.info(kv_event("job_uploaded", job_id=job_id, worker=worker_id, cdn_key=object_key))
+
+            if self._cfg.workers.archive_after_upload:
+                await self._archive_artifact(archive_target, job_id)
+        except Exception as exc:  # noqa: BLE001
+            await self._handle_failure(job_id=job_id, retry_to=JobStatus.READY, stage="upload", exc=exc)
+
+    async def _upload_bundle(self, job: dict[str, Any], bundle_dir: Path) -> tuple[str, str]:
+        playlist_path = bundle_dir / "index.m3u8"
+        if not playlist_path.exists():
+            raise FileNotFoundError(f"HLS playlist not found: {playlist_path}")
+
+        prefix = self._cfg.cdn.key_prefix.strip("/")
+        message_id = int(job["telegram_message_id"])
+        folder_name = sanitize_filename(bundle_dir.name, fallback=f"{message_id}_hls")
+
+        playlist_url: str | None = None
+        playlist_key: str | None = None
+        files = sorted(path for path in bundle_dir.rglob("*") if path.is_file())
+        if not files:
+            raise RuntimeError(f"No files found in bundle directory: {bundle_dir}")
+
+        for path in files:
+            rel = path.relative_to(bundle_dir).as_posix()
+            key = f"{prefix}/{message_id}/{folder_name}/{rel}" if prefix else f"{message_id}/{folder_name}/{rel}"
+            metadata = self._build_upload_metadata(job)
+            result = await asyncio.to_thread(self._cdn.upload_file, path, key, metadata)
+            if path.resolve() == playlist_path.resolve():
+                playlist_url = result.public_url
+                playlist_key = key
+
+        if not playlist_url or not playlist_key:
+            raise RuntimeError("Playlist upload did not complete for HLS bundle")
+        return playlist_url, playlist_key
+
+    def _build_upload_metadata(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "title": job.get("original_filename") or f"message_{job.get('telegram_message_id')}",
+            "telegram_message_id": job.get("telegram_message_id"),
+            "telegram_file_id": job.get("telegram_file_id"),
+            "sha256": job.get("sha256"),
+            "duration": job.get("duration"),
+            "width": job.get("width"),
+            "height": job.get("height"),
+        }
+
+    async def _handle_failure(self, *, job_id: int, retry_to: JobStatus, stage: str, exc: Exception) -> None:
+        message = f"{type(exc).__name__}: {str(exc)}"
+        status, retries, next_attempt = self._db.schedule_retry(
+            job_id=job_id,
+            retry_status=retry_to,
+            error_message=message[:1000],
+            max_retries=self._cfg.workers.max_retries,
+            base_seconds=self._cfg.workers.retry_base_seconds,
+            max_seconds=self._cfg.workers.retry_max_seconds,
+        )
+        self._logger.error(
+            kv_event(
+                "job_error",
+                job_id=job_id,
+                stage=stage,
+                retries=retries,
+                next_status=status.value,
+                next_attempt_at=next_attempt,
+                error=message,
+            )
+        )
+        if status == JobStatus.FAILED:
+            job = self._db.get_job(job_id)
+            if job:
+                await self._move_to_failed(job)
+
+    async def _archive_artifact(self, artifact: Path, job_id: int) -> None:
+        if not artifact.exists():
+            return
+        safe_name = sanitize_filename(artifact.name, fallback=f"{job_id}.bin")
+        destination = self._cfg.paths.uploaded / f"{job_id}_{safe_name}"
+        await self._move_path(artifact, destination)
+
+    async def _move_to_failed(self, job: dict[str, Any]) -> None:
+        bundle_dir = job.get("bundle_dir")
+        if bundle_dir:
+            artifact = Path(bundle_dir)
+        else:
+            path_raw = job.get("processed_path") or job.get("local_path")
+            if not path_raw:
+                return
+            artifact = Path(path_raw)
+        if not artifact.exists():
+            return
+        safe_name = sanitize_filename(artifact.name, fallback=f"{job['id']}.bin")
+        destination = self._cfg.paths.failed / f"{job['id']}_{safe_name}"
+        await self._move_path(artifact, destination)
+
+    async def _move_path(self, src: Path, dst: Path) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        final_dst = dst
+        counter = 1
+        while final_dst.exists():
+            suffix = src.suffix if src.is_file() else ""
+            stem = dst.stem
+            final_dst = dst.with_name(f"{stem}_{counter}{suffix}")
+            counter += 1
+        await asyncio.to_thread(shutil.move, str(src), str(final_dst))
+
+    async def _health_loop(self) -> None:
+        interval_seconds = self._cfg.logging.health_interval_minutes * 60
+        while True:
+            counts = self._db.counts_by_status()
+            self._logger.info(
+                kv_event(
+                    "health",
+                    NEW=counts.get(JobStatus.NEW.value, 0),
+                    DOWNLOADED=counts.get(JobStatus.DOWNLOADED.value, 0),
+                    PROCESSING=counts.get(JobStatus.PROCESSING.value, 0),
+                    READY=counts.get(JobStatus.READY.value, 0),
+                    UPLOADING=counts.get(JobStatus.UPLOADING.value, 0),
+                    UPLOADED=counts.get(JobStatus.UPLOADED.value, 0),
+                    FAILED=counts.get(JobStatus.FAILED.value, 0),
+                )
+            )
+            await asyncio.sleep(interval_seconds)
+
+    def _transition(
+        self,
+        current_job: dict[str, Any],
+        to_status: JobStatus,
+        *,
+        last_error: str | None = None,
+        extra_fields: dict[str, Any] | None = None,
+    ) -> None:
+        from_status = current_job.get("status")
+        job_id = int(current_job["id"])
+        self._db.transition_status(
+            job_id=job_id,
+            status=to_status,
+            last_error=last_error,
+            next_attempt_at=None,
+            extra_fields=extra_fields,
+        )
+        self._logger.info(kv_event("job_transition", job_id=job_id, from_status=from_status, to_status=to_status.value))

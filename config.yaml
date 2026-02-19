@@ -1,0 +1,54 @@
+legal:
+  require_explicit_permission: true
+  # Must be set to true only when you own/admin the channel or have explicit permission.
+  permission_acknowledged: false
+
+telegram:
+  mode: bot # bot | user
+  channel: "@your_channel_username_or_channel_id"
+  include_documents: true
+  polling_interval_seconds: 10
+  poll_batch_size: 100
+  bot:
+    allowed_updates:
+      - channel_post
+      - edited_channel_post
+  user:
+    session_name: "media_pipeline"
+
+paths:
+  incoming: incoming
+  processing: processing
+  ready: ready
+  uploaded: uploaded
+  failed: failed
+  database: pipeline.db
+  log_file: pipeline.log
+
+processing:
+  extract_metadata: true
+  generate_thumbnail: true
+  thumbnail_second: 2
+  transcode:
+    enabled: false
+    # For Bunny Stream, keep this as mp4 or disabled (do not use hls folder output).
+    format: mp4 # mp4 | hls
+    max_parallel: 1
+
+workers:
+  max_concurrent_downloads: 2
+  max_concurrent_uploads: 2
+  max_retries: 5
+  retry_base_seconds: 5
+  retry_max_seconds: 1800
+  scheduler_interval_seconds: 2
+  archive_after_upload: true
+  dedupe_by_sha256: false
+
+cdn:
+  adapter: bunny_stream # bunny_stream | s3
+  key_prefix: media
+
+logging:
+  level: INFO
+  health_interval_minutes: 5

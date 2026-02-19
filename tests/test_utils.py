@@ -1,0 +1,28 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from media_pipeline.utils import is_video_candidate, sanitize_filename, safe_join
+
+
+def test_sanitize_filename_removes_path_and_bad_chars() -> None:
+    original = r"..\unsafe/name??.mp4"
+    sanitized = sanitize_filename(original)
+    assert ".." not in sanitized
+    assert "/" not in sanitized
+    assert "\\" not in sanitized
+    assert sanitized.endswith(".mp4")
+
+
+def test_safe_join_blocks_path_escape(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        safe_join(tmp_path, "../escape.txt")
+
+
+def test_video_detection_supports_mime_and_extension() -> None:
+    assert is_video_candidate("video/mp4", "file.bin") is True
+    assert is_video_candidate(None, "clip.mkv") is True
+    assert is_video_candidate("application/pdf", "doc.pdf") is False
+
