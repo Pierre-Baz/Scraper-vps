@@ -19,17 +19,18 @@ The app will not start until you intentionally set `permission_acknowledged: tru
 - Downloads each video locally.
 - Optionally extracts metadata, creates thumbnails, and transcodes (mp4 or HLS).
 - Uploads processed output to Bunny Stream API (default) or S3-compatible API.
-- Stores state in SQLite (`pipeline.db`) so restarts are resumable.
+- Deletes local processed artifacts after successful upload to reduce disk usage.
+- Keeps runtime state in memory only (no SQLite/database files).
 - Uses worker queues with retries/backoff and status tracking.
 
 ## Architecture
 - Watcher: polls Telegram source (Bot API mode or Telethon user mode).
-- Queue scheduler: scans SQLite for due jobs and feeds in-process queues.
+- Queue scheduler: scans in-memory state for due jobs and feeds in-process queues.
 - Download/processing workers: `NEW -> PROCESSING -> DOWNLOADED -> READY`.
 - Upload workers: `READY -> UPLOADING -> UPLOADED`.
 - Retry handler: exponential backoff with `retries_count` and `next_attempt_at`.
-- Persistence: SQLite dedupe by `telegram_message_id` (optional SHA256 dedupe).
-- Observability: structured logs to console + rotating file.
+- Dedupe: in-memory by `telegram_message_id` (optional SHA256 dedupe while process is running).
+- Observability: structured logs to console.
 
 ## Project layout
 ```text
@@ -37,7 +38,6 @@ media-pipeline/
   incoming/
   processing/
   ready/
-  uploaded/
   failed/
   src/
     media_pipeline/
@@ -58,7 +58,6 @@ media-pipeline/
   .env.example
   config.yaml
   main.py
-  pipeline.db
   README.md
   requirements.txt
 ```
@@ -83,7 +82,7 @@ Edit:
 Then acknowledge legal permission explicitly:
 - set `legal.permission_acknowledged: true` in `config.yaml` only if authorized
 
-Initialize folders + database:
+Initialize folders:
 ```powershell
 python main.py init
 ```
@@ -134,7 +133,7 @@ Steps:
 Notes:
 - For true always-on behavior, choose a Render plan that does not suspend your worker.
 - Keep Telethon session on persistent disk (`/var/data/...`) so auth survives restarts.
-- SQLite/media folders are persisted at `/var/data/media-pipeline/...` in `config.render.yaml`.
+- Media folders and Telethon session are persisted at `/var/data/media-pipeline/...` in `config.render.yaml`.
 
 ## Telegram modes
 
@@ -212,21 +211,10 @@ python main.py retry-failed --to READY
 python main.py backfill --limit 200
 ```
 
-## SQLite schema highlights
-`media_jobs` tracks:
-- `telegram_message_id` (unique dedupe key)
-- `telegram_file_id`/`telegram_unique_file_id`
-- `original_filename`, `local_path`
-- `file_size`, `sha256`
-- `duration`, `width`, `height`
-- `status` (`NEW`, `DOWNLOADED`, `PROCESSING`, `READY`, `UPLOADING`, `UPLOADED`, `FAILED`)
-- `retries_count`, `last_error`, `next_attempt_at`
-- `cdn_url`, `cdn_object_key`
-- `created_at`, `updated_at`
-
-`pipeline_state` tracks Telegram offsets:
-- `bot_last_update_id`
-- `user_last_message_id`
+## Runtime state
+This version does not use SQLite or any SQL database.
+Job state, retries, dedupe, and Telegram offsets are in-memory for the active process only.
+If the process restarts, runtime state resets.
 
 ## Processing behavior
 - Metadata extraction: `ffprobe` (skips gracefully if unavailable).

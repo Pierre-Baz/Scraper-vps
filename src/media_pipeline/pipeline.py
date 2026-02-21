@@ -180,8 +180,7 @@ class PipelineRunner:
                     },
                 )
                 self._logger.info(kv_event("upload_skipped_duplicate", job_id=job_id, worker=worker_id))
-                if self._cfg.workers.archive_after_upload:
-                    await self._archive_artifact(processed.bundle_dir or processed.output_path, job_id)
+                await self._cleanup_uploaded_artifacts(self._db.get_job(job_id) or job)
                 return
 
             self._transition(
@@ -222,7 +221,6 @@ class PipelineRunner:
                 if not bundle_dir.exists():
                     raise FileNotFoundError(f"HLS bundle directory not found: {bundle_dir}")
                 url, object_key = await self._upload_bundle(latest, bundle_dir)
-                archive_target: Path = bundle_dir
             else:
                 path_raw = latest.get("processed_path") or latest.get("local_path")
                 if not path_raw:
@@ -239,7 +237,6 @@ class PipelineRunner:
                 result = await asyncio.to_thread(self._cdn.upload_file, file_path, remote_key, metadata)
                 url = result.public_url
                 object_key = result.cdn_id or remote_key
-                archive_target = file_path
 
             self._transition(
                 self._db.get_job(job_id) or job,
@@ -252,9 +249,7 @@ class PipelineRunner:
                 },
             )
             self._logger.info(kv_event("job_uploaded", job_id=job_id, worker=worker_id, cdn_key=object_key))
-
-            if self._cfg.workers.archive_after_upload:
-                await self._archive_artifact(archive_target, job_id)
+            await self._cleanup_uploaded_artifacts(self._db.get_job(job_id) or latest)
         except Exception as exc:  # noqa: BLE001
             await self._handle_failure(job_id=job_id, retry_to=JobStatus.READY, stage="upload", exc=exc)
 
@@ -323,13 +318,6 @@ class PipelineRunner:
             if job:
                 await self._move_to_failed(job)
 
-    async def _archive_artifact(self, artifact: Path, job_id: int) -> None:
-        if not artifact.exists():
-            return
-        safe_name = sanitize_filename(artifact.name, fallback=f"{job_id}.bin")
-        destination = self._cfg.paths.uploaded / f"{job_id}_{safe_name}"
-        await self._move_path(artifact, destination)
-
     async def _move_to_failed(self, job: dict[str, Any]) -> None:
         bundle_dir = job.get("bundle_dir")
         if bundle_dir:
@@ -355,6 +343,25 @@ class PipelineRunner:
             final_dst = dst.with_name(f"{stem}_{counter}{suffix}")
             counter += 1
         await asyncio.to_thread(shutil.move, str(src), str(final_dst))
+
+    async def _cleanup_uploaded_artifacts(self, job: dict[str, Any]) -> None:
+        bundle_dir_raw = job.get("bundle_dir")
+        if bundle_dir_raw:
+            bundle_dir = Path(bundle_dir_raw)
+            if bundle_dir.exists():
+                await asyncio.to_thread(shutil.rmtree, str(bundle_dir), True)
+
+        processed_path_raw = job.get("processed_path")
+        if processed_path_raw:
+            processed_path = Path(processed_path_raw)
+            if processed_path.exists() and processed_path.is_file():
+                await asyncio.to_thread(processed_path.unlink)
+
+        thumbnail_path_raw = job.get("thumbnail_path")
+        if thumbnail_path_raw:
+            thumbnail_path = Path(thumbnail_path_raw)
+            if thumbnail_path.exists() and thumbnail_path.is_file():
+                await asyncio.to_thread(thumbnail_path.unlink)
 
     async def _health_loop(self) -> None:
         interval_seconds = self._cfg.logging.health_interval_minutes * 60

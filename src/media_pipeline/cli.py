@@ -68,9 +68,9 @@ def _load_runtime(
         require_runtime_secrets=require_runtime_secrets,
     )
     ensure_directories(cfg)
-    db = PipelineDB(cfg.paths.database)
+    db = PipelineDB()
     db.init_schema()
-    logger = setup_logging(cfg.paths.log_file, cfg.logging.level)
+    logger = setup_logging(cfg.logging.level)
     return cfg, db, logger
 
 
@@ -87,11 +87,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         logger.info(
             kv_event(
                 "init_complete",
-                database=str(cfg.paths.database),
                 incoming=str(cfg.paths.incoming),
                 processing=str(cfg.paths.processing),
                 ready=str(cfg.paths.ready),
-                uploaded=str(cfg.paths.uploaded),
                 failed=str(cfg.paths.failed),
             )
         )
@@ -214,7 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    init_cmd = subparsers.add_parser("init", help="Create folders and initialize SQLite database")
+    init_cmd = subparsers.add_parser("init", help="Create folders and initialize runtime state")
     init_cmd.set_defaults(handler=cmd_init)
 
     run_cmd = subparsers.add_parser("run", help="Start watcher + workers")

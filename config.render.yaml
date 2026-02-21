@@ -21,10 +21,7 @@ paths:
   incoming: /var/data/media-pipeline/incoming
   processing: /var/data/media-pipeline/processing
   ready: /var/data/media-pipeline/ready
-  uploaded: /var/data/media-pipeline/uploaded
   failed: /var/data/media-pipeline/failed
-  database: /var/data/media-pipeline/pipeline.db
-  log_file: /var/data/media-pipeline/pipeline.log
 
 processing:
   extract_metadata: true
@@ -42,7 +39,6 @@ workers:
   retry_base_seconds: 5
   retry_max_seconds: 1800
   scheduler_interval_seconds: 2
-  archive_after_upload: true
   dedupe_by_sha256: false
 
 cdn:

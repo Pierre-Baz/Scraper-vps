@@ -20,10 +20,7 @@ paths:
   incoming: incoming
   processing: processing
   ready: ready
-  uploaded: uploaded
   failed: failed
-  database: pipeline.db
-  log_file: pipeline.log
 
 processing:
   extract_metadata: true
@@ -42,7 +39,6 @@ workers:
   retry_base_seconds: 5
   retry_max_seconds: 1800
   scheduler_interval_seconds: 2
-  archive_after_upload: true
   dedupe_by_sha256: false
 
 cdn:

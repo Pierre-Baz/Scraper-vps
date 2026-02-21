@@ -20,10 +20,7 @@ class PathsConfig:
     incoming: Path
     processing: Path
     ready: Path
-    uploaded: Path
     failed: Path
-    database: Path
-    log_file: Path
 
 
 @dataclass(slots=True)
@@ -70,7 +67,6 @@ class WorkersConfig:
     retry_base_seconds: int
     retry_max_seconds: int
     scheduler_interval_seconds: int
-    archive_after_upload: bool
     dedupe_by_sha256: bool
 
 
@@ -137,10 +133,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "incoming": "incoming",
         "processing": "processing",
         "ready": "ready",
-        "uploaded": "uploaded",
         "failed": "failed",
-        "database": "pipeline.db",
-        "log_file": "pipeline.log",
     },
     "telegram": {
         "mode": "bot",
@@ -168,7 +161,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "retry_base_seconds": 5,
         "retry_max_seconds": 1800,
         "scheduler_interval_seconds": 2,
-        "archive_after_upload": True,
         "dedupe_by_sha256": False,
     },
     "logging": {
@@ -246,10 +238,7 @@ def load_app_config(
         incoming=(project_root / path_data["incoming"]).resolve(),
         processing=(project_root / path_data["processing"]).resolve(),
         ready=(project_root / path_data["ready"]).resolve(),
-        uploaded=(project_root / path_data["uploaded"]).resolve(),
         failed=(project_root / path_data["failed"]).resolve(),
-        database=(project_root / path_data["database"]).resolve(),
-        log_file=(project_root / path_data["log_file"]).resolve(),
     )
 
     telegram_data = merged["telegram"]
@@ -296,7 +285,6 @@ def load_app_config(
         scheduler_interval_seconds=_as_positive_int(
             worker_data.get("scheduler_interval_seconds", 2), "workers.scheduler_interval_seconds"
         ),
-        archive_after_upload=bool(worker_data.get("archive_after_upload", True)),
         dedupe_by_sha256=bool(worker_data.get("dedupe_by_sha256", False)),
     )
 
@@ -392,5 +380,5 @@ def load_app_config(
 
 
 def ensure_directories(cfg: AppConfig) -> None:
-    for folder in [cfg.paths.incoming, cfg.paths.processing, cfg.paths.ready, cfg.paths.uploaded, cfg.paths.failed]:
+    for folder in [cfg.paths.incoming, cfg.paths.processing, cfg.paths.ready, cfg.paths.failed]:
         folder.mkdir(parents=True, exist_ok=True)
