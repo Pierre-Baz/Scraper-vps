@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import asdict
@@ -9,9 +10,10 @@ from typing import Any
 from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, Message
 
+from ..admin_sync import AdminSyncClient
 from ..db import PipelineDB
 from ..types import TelegramMedia
-from ..utils import is_video_candidate, parse_title_command, sanitize_filename, safe_join
+from ..utils import is_sync_command, is_video_candidate, parse_title_command, sanitize_filename, safe_join
 from .base import TelegramSource
 
 
@@ -37,6 +39,7 @@ class TelethonSource(TelegramSource):
         self._client: TelegramClient | None = None
         self._entity: Any = None
         self._pending_title_media: list[TelegramMedia] = self._load_pending_title_media()
+        self._admin_sync = AdminSyncClient(logger)
 
     async def _ensure_client(self) -> TelegramClient:
         if self._client is None:
@@ -133,6 +136,32 @@ class TelethonSource(TelegramSource):
             text = getattr(message, "message", None)
         return parse_title_command(str(text) if text is not None else None)
 
+    def _extract_text_from_message(self, message: Message) -> str | None:
+        text = getattr(message, "raw_text", None)
+        if text is None:
+            text = getattr(message, "message", None)
+        if text is None:
+            return None
+        return str(text)
+
+    async def _try_trigger_sync(self, *, message_id: int, text: str | None) -> None:
+        if not is_sync_command(text):
+            return
+        state_key = "user_last_sync_message_id"
+        last_handled = int(self._db.get_state(state_key, "0") or 0)
+        if message_id <= last_handled:
+            return
+        try:
+            triggered = await asyncio.to_thread(
+                self._admin_sync.trigger,
+                source="user",
+                message_id=message_id,
+            )
+            if triggered:
+                self._db.set_state(state_key, str(message_id))
+        except Exception as exc:  # noqa: BLE001
+            self._logger.exception("admin_sync_error source=user message_id=%s error=%s", message_id, str(exc))
+
     async def poll_new_media(self, limit: int | None = None) -> list[TelegramMedia]:
         client = await self._ensure_client()
         last_seen_message_id = int(self._db.get_state("user_last_message_id", "0") or 0)
@@ -155,7 +184,9 @@ class TelethonSource(TelegramSource):
             if media:
                 self._pending_title_media.append(media)
 
-            title = self._extract_title_from_message(message)
+            text = self._extract_text_from_message(message)
+            await self._try_trigger_sync(message_id=int(message.id), text=text)
+            title = parse_title_command(text)
             if title and self._pending_title_media:
                 pending = self._pending_title_media.pop(0)
                 pending.title = title
@@ -206,6 +237,7 @@ class TelethonSource(TelegramSource):
     async def close(self) -> None:
         if self._client is not None:
             await self._client.disconnect()
+        await asyncio.to_thread(self._admin_sync.close)
 
     def _load_pending_title_media(self) -> list[TelegramMedia]:
         payload = self._db.get_state("user_pending_title_media", "[]") or "[]"

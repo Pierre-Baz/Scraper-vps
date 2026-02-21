@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from media_pipeline.utils import is_video_candidate, parse_title_command, sanitize_filename, safe_join
+from media_pipeline.utils import is_sync_command, is_video_candidate, parse_title_command, sanitize_filename, safe_join
 
 
 def test_sanitize_filename_removes_path_and_bad_chars() -> None:
@@ -32,3 +32,11 @@ def test_parse_title_command() -> None:
     assert parse_title_command("   -t    Trim Me   ") == "Trim Me"
     assert parse_title_command("plain text") is None
     assert parse_title_command("-t") is None
+
+
+def test_is_sync_command() -> None:
+    assert is_sync_command("-s sync") is True
+    assert is_sync_command("   -s    sync   ") is True
+    assert is_sync_command("-S SYNC") is True
+    assert is_sync_command("-s sync now") is False
+    assert is_sync_command("sync") is False

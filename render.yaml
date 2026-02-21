@@ -30,3 +30,11 @@ services:
         sync: false
       - key: BUNNY_STREAM_PLAYBACK_BASE_URL
         sync: false
+      - key: ADMIN_SYNC_URL
+        sync: false
+      - key: ADMIN_SYNC_TOKEN
+        sync: false
+      - key: ADMIN_SYNC_HEADER
+        sync: false
+      - key: ADMIN_SYNC_TIMEOUT_SECONDS
+        sync: false

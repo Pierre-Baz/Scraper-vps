@@ -166,6 +166,18 @@ Set in `config.yaml`:
 
 If session is not authorized, Telethon mode will fail fast and ask for an authorized session.
 
+## Telegram text commands
+- `-t your title`:
+  assigns title to the oldest pending video that still has no title.
+- `-s sync`:
+  triggers your admin sync HTTP endpoint (same effect as running manual PowerShell `Invoke-RestMethod`).
+
+Configure sync trigger in env:
+- `ADMIN_SYNC_URL` (example: `https://streaming-backend-vn10.onrender.com/api/admin/sync-bunny`)
+- `ADMIN_SYNC_TOKEN` (sent in `x-admin-token` header by default)
+- optional `ADMIN_SYNC_HEADER` (default `x-admin-token`)
+- optional `ADMIN_SYNC_TIMEOUT_SECONDS` (default `30`)
+
 ## CDN adapters
 Implemented adapters:
 - `BunnyStreamAdapter` (default): Bunny Stream API create + binary upload flow.

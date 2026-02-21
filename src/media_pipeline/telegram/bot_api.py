@@ -10,9 +10,10 @@ from typing import Any
 
 import requests
 
+from ..admin_sync import AdminSyncClient
 from ..db import PipelineDB
 from ..types import TelegramMedia
-from ..utils import is_video_candidate, parse_title_command, sanitize_filename, safe_join
+from ..utils import is_sync_command, is_video_candidate, parse_title_command, sanitize_filename, safe_join
 from .base import TelegramSource
 
 
@@ -37,6 +38,7 @@ class BotApiSource(TelegramSource):
         self._base_api = f"https://api.telegram.org/bot{bot_token}"
         self._base_file = f"https://api.telegram.org/file/bot{bot_token}"
         self._pending_title_media: list[TelegramMedia] = self._load_pending_title_media()
+        self._admin_sync = AdminSyncClient(logger)
 
     def _request_api(self, method: str, *, params: dict[str, Any]) -> Any:
         endpoint = f"{self._base_api}/{method}"
@@ -108,6 +110,28 @@ class BotApiSource(TelegramSource):
             text = message.get("caption")
         return parse_title_command(str(text) if text is not None else None)
 
+    def _extract_text(self, message: dict[str, Any]) -> str | None:
+        text = message.get("text")
+        if text is None:
+            text = message.get("caption")
+        if text is None:
+            return None
+        return str(text)
+
+    def _try_trigger_sync(self, *, message_id: int, text: str | None) -> None:
+        if not is_sync_command(text):
+            return
+        state_key = "bot_last_sync_message_id"
+        last_handled = int(self._db.get_state(state_key, "0") or 0)
+        if message_id <= last_handled:
+            return
+        try:
+            triggered = self._admin_sync.trigger(source="bot", message_id=message_id)
+            if triggered:
+                self._db.set_state(state_key, str(message_id))
+        except Exception as exc:  # noqa: BLE001
+            self._logger.exception("admin_sync_error source=bot message_id=%s error=%s", message_id, str(exc))
+
     def _poll_sync(self, limit: int) -> list[TelegramMedia]:
         offset_raw = self._db.get_state("bot_last_update_id", "0")
         offset = int(offset_raw or 0)
@@ -137,7 +161,10 @@ class BotApiSource(TelegramSource):
             if media:
                 self._pending_title_media.append(media)
 
-            title = self._extract_title_from_message(message)
+            text = self._extract_text(message)
+            self._try_trigger_sync(message_id=int(message.get("message_id", 0) or 0), text=text)
+
+            title = parse_title_command(text)
             if title and self._pending_title_media:
                 pending = self._pending_title_media.pop(0)
                 pending.title = title
@@ -212,3 +239,4 @@ class BotApiSource(TelegramSource):
 
     async def close(self) -> None:
         await asyncio.to_thread(self._session.close)
+        await asyncio.to_thread(self._admin_sync.close)

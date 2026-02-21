@@ -89,3 +89,11 @@ Worker start command on Render:
 - The pipeline no longer archives uploads to an "uploaded" folder.
 - Local processed artifacts are cleaned after successful upload to save disk space.
 - Runtime state is in-memory only (no SQLite/SQL database writes).
+- Telegram text commands:
+  - `-t your video title` => set title for oldest pending untitled video.
+  - `-s sync` => trigger admin sync endpoint call.
+- Required env vars for `-s sync`:
+  - `ADMIN_SYNC_URL=https://streaming-backend-vn10.onrender.com/api/admin/sync-bunny`
+  - `ADMIN_SYNC_TOKEN=<your_admin_token>`
+  - optional: `ADMIN_SYNC_HEADER=x-admin-token`
+  - optional: `ADMIN_SYNC_TIMEOUT_SECONDS=30`

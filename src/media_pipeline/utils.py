@@ -8,6 +8,7 @@ from pathlib import Path
 _INVALID_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _MULTI_UNDERSCORE = re.compile(r"_+")
 _TITLE_COMMAND = re.compile(r"^\s*-t(?:\s+(.+))?$", flags=re.IGNORECASE)
+_SYNC_COMMAND = re.compile(r"^\s*-s\s+sync\s*$", flags=re.IGNORECASE)
 
 
 def utc_now_iso() -> str:
@@ -113,3 +114,9 @@ def parse_title_command(text: str | None) -> str | None:
         return None
     title = (match.group(1) or "").strip()
     return title or None
+
+
+def is_sync_command(text: str | None) -> bool:
+    if not text:
+        return False
+    return _SYNC_COMMAND.match(text.strip()) is not None
