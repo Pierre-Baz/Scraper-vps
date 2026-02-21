@@ -103,6 +103,39 @@ python main.py init
 python main.py run
 ```
 
+## Render deployment (always-on worker)
+Use a Render **Background Worker** with persistent disk.
+
+Files included for this:
+- `render.yaml` (worker service blueprint)
+- `config.render.yaml` (paths under `/var/data`, suitable for Render disk)
+- `tools/run_render_worker.py` (init + auto-restart loop)
+
+Steps:
+1. Push this repo to GitHub/GitLab.
+2. In Render, create a new service from `render.yaml` (Blueprint deploy).
+3. Set env vars in Render dashboard:
+   - Telegram mode:
+     - Bot mode: `TELEGRAM_BOT_TOKEN`
+     - User mode: `TELETHON_API_ID`, `TELETHON_API_HASH` (optional `TELETHON_SESSION`)
+   - Bunny:
+     - `BUNNY_STREAM_LIBRARY_ID`
+     - `BUNNY_STREAM_API_KEY`
+     - optional `BUNNY_STREAM_COLLECTION_ID`
+     - optional `BUNNY_STREAM_PLAYBACK_BASE_URL`
+4. Edit `config.render.yaml`:
+   - set `telegram.mode`
+   - set `telegram.channel`
+   - keep `legal.permission_acknowledged: true` only if authorized
+5. Deploy. Worker runs:
+   - `python tools/run_render_worker.py`
+   - internally does `init`, then `run`, and auto-restarts on crash.
+
+Notes:
+- For true always-on behavior, choose a Render plan that does not suspend your worker.
+- Keep Telethon session on persistent disk (`/var/data/...`) so auth survives restarts.
+- SQLite/media folders are persisted at `/var/data/media-pipeline/...` in `config.render.yaml`.
+
 ## Telegram modes
 
 ### A) Bot mode (`telegram.mode: bot`)

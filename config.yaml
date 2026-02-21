@@ -1,11 +1,11 @@
 legal:
   require_explicit_permission: true
   # Must be set to true only when you own/admin the channel or have explicit permission.
-  permission_acknowledged: false
+  permission_acknowledged: true
 
 telegram:
-  mode: bot # bot | user
-  channel: "@your_channel_username_or_channel_id"
+  mode: user # bot | user
+  channel: "-1003831205768"
   include_documents: true
   polling_interval_seconds: 10
   poll_batch_size: 100

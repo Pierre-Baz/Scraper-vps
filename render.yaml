@@ -1,0 +1,32 @@
+services:
+  - type: worker
+    name: media-pipeline-worker
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python tools/run_render_worker.py
+    envVars:
+      - key: PIPELINE_CONFIG_PATH
+        value: config.render.yaml
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELETHON_API_ID
+        sync: false
+      - key: TELETHON_API_HASH
+        sync: false
+      - key: TELETHON_SESSION
+        sync: false
+      - key: BUNNY_STREAM_LIBRARY_ID
+        sync: false
+      - key: BUNNY_STREAM_API_KEY
+        sync: false
+      - key: BUNNY_STREAM_COLLECTION_ID
+        sync: false
+      - key: BUNNY_STREAM_PLAYBACK_BASE_URL
+        sync: false
+    disk:
+      name: media-pipeline-data
+      mountPath: /var/data
+      sizeGB: 10

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from media_pipeline.utils import is_video_candidate, sanitize_filename, safe_join
+from media_pipeline.utils import is_video_candidate, parse_title_command, sanitize_filename, safe_join
 
 
 def test_sanitize_filename_removes_path_and_bad_chars() -> None:
@@ -26,3 +26,9 @@ def test_video_detection_supports_mime_and_extension() -> None:
     assert is_video_candidate(None, "clip.mkv") is True
     assert is_video_candidate("application/pdf", "doc.pdf") is False
 
+
+def test_parse_title_command() -> None:
+    assert parse_title_command("-t My Custom Title") == "My Custom Title"
+    assert parse_title_command("   -t    Trim Me   ") == "Trim Me"
+    assert parse_title_command("plain text") is None
+    assert parse_title_command("-t") is None

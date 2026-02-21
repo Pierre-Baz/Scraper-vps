@@ -288,7 +288,7 @@ class PipelineRunner:
 
     def _build_upload_metadata(self, job: dict[str, Any]) -> dict[str, Any]:
         return {
-            "title": job.get("original_filename") or f"message_{job.get('telegram_message_id')}",
+            "title": job.get("title") or job.get("original_filename") or f"message_{job.get('telegram_message_id')}",
             "telegram_message_id": job.get("telegram_message_id"),
             "telegram_file_id": job.get("telegram_file_id"),
             "sha256": job.get("sha256"),

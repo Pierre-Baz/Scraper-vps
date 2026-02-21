@@ -7,6 +7,7 @@ from pathlib import Path
 
 _INVALID_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _MULTI_UNDERSCORE = re.compile(r"_+")
+_TITLE_COMMAND = re.compile(r"^\s*-t(?:\s+(.+))?$", flags=re.IGNORECASE)
 
 
 def utc_now_iso() -> str:
@@ -103,3 +104,12 @@ def build_remote_key(prefix: str, message_id: int, filename: str) -> str:
         return f"{trimmed_prefix}/{message_id}/{safe_name}"
     return f"{message_id}/{safe_name}"
 
+
+def parse_title_command(text: str | None) -> str | None:
+    if not text:
+        return None
+    match = _TITLE_COMMAND.match(text.strip())
+    if not match:
+        return None
+    title = (match.group(1) or "").strip()
+    return title or None

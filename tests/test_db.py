@@ -12,6 +12,7 @@ def _media(message_id: int) -> TelegramMedia:
         chat_id="12345",
         file_id=f"file_{message_id}",
         file_unique_id=f"unique_{message_id}",
+        title="sample title",
         filename=f"video_{message_id}.mp4",
         file_size=123,
         duration=10.5,
@@ -62,4 +63,3 @@ def test_schedule_retry_moves_to_failed_after_limit(tmp_path: Path) -> None:
         assert retries_2 == 2
     finally:
         db.close()
-

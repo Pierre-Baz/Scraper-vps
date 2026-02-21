@@ -22,6 +22,7 @@ class TelegramMedia:
     chat_id: str
     file_id: Optional[str]
     file_unique_id: Optional[str]
+    title: Optional[str]
     filename: Optional[str]
     file_size: Optional[int]
     duration: Optional[float]
@@ -47,4 +48,3 @@ class ProcessResult:
 class UploadResult:
     public_url: str
     cdn_id: str
-

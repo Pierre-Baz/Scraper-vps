@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 import json
 import logging
 from datetime import datetime, timezone
@@ -11,7 +12,7 @@ import requests
 
 from ..db import PipelineDB
 from ..types import TelegramMedia
-from ..utils import is_video_candidate, sanitize_filename, safe_join
+from ..utils import is_video_candidate, parse_title_command, sanitize_filename, safe_join
 from .base import TelegramSource
 
 
@@ -35,6 +36,7 @@ class BotApiSource(TelegramSource):
         self._session = requests.Session()
         self._base_api = f"https://api.telegram.org/bot{bot_token}"
         self._base_file = f"https://api.telegram.org/file/bot{bot_token}"
+        self._pending_title_media: list[TelegramMedia] = self._load_pending_title_media()
 
     def _request_api(self, method: str, *, params: dict[str, Any]) -> Any:
         endpoint = f"{self._base_api}/{method}"
@@ -58,14 +60,8 @@ class BotApiSource(TelegramSource):
             return True
         return False
 
-    def _extract_media(self, update: dict[str, Any]) -> TelegramMedia | None:
-        message = update.get("channel_post") or update.get("edited_channel_post")
-        if not message:
-            return None
+    def _extract_media_from_message(self, message: dict[str, Any]) -> TelegramMedia | None:
         chat = message.get("chat") or {}
-        if not self._matches_channel(chat):
-            return None
-
         payload: dict[str, Any] | None = None
         mime_type: str | None = None
         duration: float | None = None
@@ -96,6 +92,7 @@ class BotApiSource(TelegramSource):
             chat_id=str(chat.get("id", "")),
             file_id=payload.get("file_id"),
             file_unique_id=payload.get("file_unique_id"),
+            title=None,
             filename=payload.get("file_name"),
             file_size=int(payload["file_size"]) if payload.get("file_size") is not None else None,
             duration=duration,
@@ -104,6 +101,12 @@ class BotApiSource(TelegramSource):
             mime_type=mime_type,
             posted_at=posted_at,
         )
+
+    def _extract_title_from_message(self, message: dict[str, Any]) -> str | None:
+        text = message.get("text")
+        if text is None:
+            text = message.get("caption")
+        return parse_title_command(str(text) if text is not None else None)
 
     def _poll_sync(self, limit: int) -> list[TelegramMedia]:
         offset_raw = self._db.get_state("bot_last_update_id", "0")
@@ -123,13 +126,51 @@ class BotApiSource(TelegramSource):
             update_id = int(update.get("update_id", 0))
             if update_id > latest_update:
                 latest_update = update_id
-            media = self._extract_media(update)
+            message = update.get("channel_post") or update.get("edited_channel_post")
+            if not message:
+                continue
+            chat = message.get("chat") or {}
+            if not self._matches_channel(chat):
+                continue
+
+            media = self._extract_media_from_message(message)
             if media:
-                media_messages.append(media)
+                self._pending_title_media.append(media)
+
+            title = self._extract_title_from_message(message)
+            if title and self._pending_title_media:
+                pending = self._pending_title_media.pop(0)
+                pending.title = title
+                media_messages.append(pending)
+
         if latest_update != offset:
             self._db.set_state("bot_last_update_id", str(latest_update))
+        self._save_pending_title_media()
         media_messages.sort(key=lambda item: item.message_id)
         return media_messages
+
+    def _load_pending_title_media(self) -> list[TelegramMedia]:
+        payload = self._db.get_state("bot_pending_title_media", "[]") or "[]"
+        try:
+            raw_items = json.loads(payload)
+        except json.JSONDecodeError:
+            self._logger.warning("bot_pending_title_media state was invalid JSON and has been reset.")
+            return []
+        if not isinstance(raw_items, list):
+            return []
+        restored: list[TelegramMedia] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            try:
+                restored.append(TelegramMedia(**item))
+            except TypeError:
+                continue
+        return restored
+
+    def _save_pending_title_media(self) -> None:
+        serialized = [asdict(media) for media in self._pending_title_media]
+        self._db.set_state("bot_pending_title_media", json.dumps(serialized, separators=(",", ":")))
 
     async def poll_new_media(self, limit: int | None = None) -> list[TelegramMedia]:
         batch_size = limit or 100

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +11,7 @@ from telethon.tl.types import DocumentAttributeVideo, Message
 
 from ..db import PipelineDB
 from ..types import TelegramMedia
-from ..utils import is_video_candidate, sanitize_filename, safe_join
+from ..utils import is_video_candidate, parse_title_command, sanitize_filename, safe_join
 from .base import TelegramSource
 
 
@@ -34,18 +36,44 @@ class TelethonSource(TelegramSource):
         self._logger = logger
         self._client: TelegramClient | None = None
         self._entity: Any = None
+        self._pending_title_media: list[TelegramMedia] = self._load_pending_title_media()
 
     async def _ensure_client(self) -> TelegramClient:
         if self._client is None:
-            self._client = TelegramClient(self._session_name, self._api_id, self._api_hash)
+            session_path = Path(self._session_name)
+            if str(session_path.parent) not in {"", "."}:
+                session_path.parent.mkdir(parents=True, exist_ok=True)
+            self._client = TelegramClient(str(session_path), self._api_id, self._api_hash)
             await self._client.connect()
             if not await self._client.is_user_authorized():
                 raise RuntimeError(
                     "Telethon session is not authorized. Create an authorized session first "
                     "or set TELETHON_SESSION to an existing authorized session file path."
                 )
+
         if self._entity is None:
-            self._entity = await self._client.get_entity(self._channel_identifier)
+            ident = str(self._channel_identifier).strip()
+
+            try:
+                self._entity = await self._client.get_entity(ident)
+            except Exception:
+                target = ident
+                async for dialog in self._client.iter_dialogs():
+                    if not dialog.is_channel:
+                        continue
+                    entity_id = getattr(dialog.entity, "id", None)
+                    if entity_id is None:
+                        continue
+                    entity_id_str = str(entity_id)
+                    if target == entity_id_str or target == f"-100{entity_id_str}":
+                        self._entity = dialog.entity
+                        break
+
+                if self._entity is None:
+                    raise ValueError(
+                        f'Cannot resolve channel "{ident}". '
+                        "Use a channel @username, an invite link, or ensure your account is a member of the channel."
+                    )
         return self._client
 
     def _parse_message(self, message: Message) -> TelegramMedia | None:
@@ -89,6 +117,7 @@ class TelethonSource(TelegramSource):
             chat_id=chat_id,
             file_id=str(getattr(file, "id", "")) or None,
             file_unique_id=str(getattr(file, "unique_id", "")) or None,
+            title=None,
             filename=filename,
             file_size=int(getattr(file, "size", 0)) if getattr(file, "size", None) is not None else None,
             duration=duration,
@@ -98,28 +127,62 @@ class TelethonSource(TelegramSource):
             posted_at=message.date.isoformat(timespec="seconds") if message.date else None,
         )
 
+    def _extract_title_from_message(self, message: Message) -> str | None:
+        text = getattr(message, "raw_text", None)
+        if text is None:
+            text = getattr(message, "message", None)
+        return parse_title_command(str(text) if text is not None else None)
+
     async def poll_new_media(self, limit: int | None = None) -> list[TelegramMedia]:
         client = await self._ensure_client()
-        last_message = int(self._db.get_state("user_last_message_id", "0") or 0)
-        messages = await client.get_messages(
+        last_seen_message_id = int(self._db.get_state("user_last_message_id", "0") or 0)
+        fetched_messages = await client.get_messages(
             self._entity,
             limit=limit or 100,
-            min_id=last_message,
+            min_id=last_seen_message_id,
         )
-        parsed = [self._parse_message(msg) for msg in messages]
-        media = [m for m in parsed if m is not None]
-        media.sort(key=lambda item: item.message_id)
-        if media:
-            self._db.set_state("user_last_message_id", str(media[-1].message_id))
-        return media
+        ordered_messages = sorted(fetched_messages, key=lambda msg: int(msg.id) if msg and msg.id else 0)
+        matched_media: list[TelegramMedia] = []
+        max_seen = last_seen_message_id
+
+        for message in ordered_messages:
+            if not message or not message.id:
+                continue
+            if int(message.id) > max_seen:
+                max_seen = int(message.id)
+
+            media = self._parse_message(message)
+            if media:
+                self._pending_title_media.append(media)
+
+            title = self._extract_title_from_message(message)
+            if title and self._pending_title_media:
+                pending = self._pending_title_media.pop(0)
+                pending.title = title
+                matched_media.append(pending)
+
+        if max_seen > last_seen_message_id:
+            self._db.set_state("user_last_message_id", str(max_seen))
+        self._save_pending_title_media()
+        return matched_media
 
     async def backfill(self, limit: int) -> list[TelegramMedia]:
         client = await self._ensure_client()
         messages = await client.get_messages(self._entity, limit=max(1, limit))
-        parsed = [self._parse_message(msg) for msg in messages]
-        media = [m for m in parsed if m is not None]
-        media.sort(key=lambda item: item.message_id)
-        return media
+        ordered_messages = sorted(messages, key=lambda msg: int(msg.id) if msg and msg.id else 0)
+        pending_media: list[TelegramMedia] = []
+        matched_media: list[TelegramMedia] = []
+
+        for message in ordered_messages:
+            media = self._parse_message(message)
+            if media:
+                pending_media.append(media)
+            title = self._extract_title_from_message(message)
+            if title and pending_media:
+                pending = pending_media.pop(0)
+                pending.title = title
+                matched_media.append(pending)
+        return matched_media
 
     async def download_media(self, job: dict[str, Any], destination_dir: Path) -> Path:
         destination_dir.mkdir(parents=True, exist_ok=True)
@@ -144,3 +207,25 @@ class TelethonSource(TelegramSource):
         if self._client is not None:
             await self._client.disconnect()
 
+    def _load_pending_title_media(self) -> list[TelegramMedia]:
+        payload = self._db.get_state("user_pending_title_media", "[]") or "[]"
+        try:
+            raw_items = json.loads(payload)
+        except json.JSONDecodeError:
+            self._logger.warning("user_pending_title_media state was invalid JSON and has been reset.")
+            return []
+        if not isinstance(raw_items, list):
+            return []
+        restored: list[TelegramMedia] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            try:
+                restored.append(TelegramMedia(**item))
+            except TypeError:
+                continue
+        return restored
+
+    def _save_pending_title_media(self) -> None:
+        serialized = [asdict(media) for media in self._pending_title_media]
+        self._db.set_state("user_pending_title_media", json.dumps(serialized, separators=(",", ":")))

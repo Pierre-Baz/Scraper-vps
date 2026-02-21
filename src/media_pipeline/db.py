@@ -28,6 +28,7 @@ class PipelineDB:
             telegram_file_id TEXT,
             telegram_unique_file_id TEXT,
             original_filename TEXT,
+            title TEXT,
             local_path TEXT,
             processed_path TEXT,
             bundle_dir TEXT,
@@ -60,6 +61,7 @@ class PipelineDB:
         with self._lock:
             with self._conn:
                 self._conn.executescript(schema)
+                self._ensure_column_exists("media_jobs", "title", "TEXT")
 
     def close(self) -> None:
         with self._lock:
@@ -77,6 +79,7 @@ class PipelineDB:
                         telegram_file_id,
                         telegram_unique_file_id,
                         original_filename,
+                        title,
                         mime_type,
                         file_size,
                         duration,
@@ -88,7 +91,7 @@ class PipelineDB:
                         created_at,
                         updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
                     """,
                     (
                         media.message_id,
@@ -96,6 +99,7 @@ class PipelineDB:
                         media.file_id,
                         media.file_unique_id,
                         media.filename,
+                        media.title,
                         media.mime_type,
                         media.file_size,
                         media.duration,
@@ -293,3 +297,9 @@ class PipelineDB:
             return default
         return str(row["value"])
 
+    def _ensure_column_exists(self, table: str, column: str, column_sql: str) -> None:
+        rows = self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+        existing = {str(row["name"]) for row in rows}
+        if column in existing:
+            return
+        self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_sql}")
