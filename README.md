@@ -115,6 +115,8 @@ Steps:
 1. Push this repo to GitHub/GitLab.
 2. In Render, create a new service from `render.yaml` (Blueprint deploy).
 3. Set env vars in Render dashboard:
+   - `TELEGRAM_MODE` = `bot` (recommended for Render) or `user`
+   - `TELEGRAM_CHANNEL` = your channel username/id (example: `-100123...`)
    - Telegram mode:
      - Bot mode: `TELEGRAM_BOT_TOKEN`
      - User mode: `TELETHON_API_ID`, `TELETHON_API_HASH` (optional `TELETHON_SESSION`)
@@ -123,10 +125,8 @@ Steps:
      - `BUNNY_STREAM_API_KEY`
      - optional `BUNNY_STREAM_COLLECTION_ID`
      - optional `BUNNY_STREAM_PLAYBACK_BASE_URL`
-4. Edit `config.render.yaml`:
-   - set `telegram.mode`
-   - set `telegram.channel`
-   - keep `legal.permission_acknowledged: true` only if authorized
+4. Keep `legal.permission_acknowledged: true` in `config.render.yaml` only if authorized.
+   `TELEGRAM_MODE` and `TELEGRAM_CHANNEL` env vars override file values.
 5. Deploy. Service runs:
    - `python run_web.py`
    - starts pipeline (`python main.py run`) and health endpoint in parallel.

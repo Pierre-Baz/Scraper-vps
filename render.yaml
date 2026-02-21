@@ -12,6 +12,10 @@ services:
         value: "1"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: TELEGRAM_MODE
+        sync: false
+      - key: TELEGRAM_CHANNEL
+        sync: false
       - key: TELETHON_API_ID
         sync: false
       - key: TELETHON_API_HASH

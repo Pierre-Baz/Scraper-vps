@@ -4,7 +4,7 @@ legal:
   permission_acknowledged: true
 
 telegram:
-  mode: user # bot | user
+  mode: bot # bot | user
   channel: "@your_channel_username_or_channel_id_or_-100..."
   include_documents: true
   polling_interval_seconds: 10

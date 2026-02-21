@@ -25,7 +25,11 @@ def _terminate_process(proc: subprocess.Popen[bytes | str] | None, *, timeout: f
 def main() -> int:
     python_exe = sys.executable
     config_path = os.getenv("PIPELINE_CONFIG_PATH")
+    if not config_path:
+        config_path = "config.render.yaml" if (ROOT / "config.render.yaml").exists() else "config.yaml"
     env_path = os.getenv("PIPELINE_ENV_PATH")
+    if not env_path and (ROOT / ".env").exists():
+        env_path = ".env"
 
     pipeline_cmd: list[str] = [python_exe, "main.py"]
     if config_path:
@@ -35,6 +39,8 @@ def main() -> int:
     pipeline_cmd.append("run")
 
     health_cmd = [python_exe, "health_server.py"]
+    print(f"[run_web] pipeline command: {' '.join(pipeline_cmd)}", flush=True)
+    print(f"[run_web] health command: {' '.join(health_cmd)}", flush=True)
 
     health_proc: subprocess.Popen[str] | None = None
     pipeline_proc: subprocess.Popen[str] | None = None
@@ -60,4 +66,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

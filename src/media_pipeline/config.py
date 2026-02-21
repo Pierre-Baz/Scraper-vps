@@ -242,10 +242,10 @@ def load_app_config(
     )
 
     telegram_data = merged["telegram"]
-    mode = str(telegram_data.get("mode", "bot")).lower().strip()
+    mode = str(getenv("TELEGRAM_MODE", telegram_data.get("mode", "bot"))).lower().strip()
     if mode not in {"bot", "user"}:
         raise ValueError("telegram.mode must be 'bot' or 'user'")
-    channel = str(telegram_data.get("channel", "")).strip()
+    channel = str(getenv("TELEGRAM_CHANNEL", telegram_data.get("channel", ""))).strip()
     if not channel:
         raise ValueError("telegram.channel is required")
     telegram = TelegramConfig(
