@@ -14,14 +14,14 @@ telegram:
       - channel_post
       - edited_channel_post
   user:
-    # Persist Telethon session on Render disk so auth survives deploy/restart.
-    session_name: "/var/data/media-pipeline/telethon/media_pipeline"
+    # Free web services are ephemeral; keep session file in local runtime dir.
+    session_name: "runtime/telethon/media_pipeline"
 
 paths:
-  incoming: /var/data/media-pipeline/incoming
-  processing: /var/data/media-pipeline/processing
-  ready: /var/data/media-pipeline/ready
-  failed: /var/data/media-pipeline/failed
+  incoming: runtime/incoming
+  processing: runtime/processing
+  ready: runtime/ready
+  failed: runtime/failed
 
 processing:
   extract_metadata: true

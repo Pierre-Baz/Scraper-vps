@@ -102,13 +102,14 @@ python main.py init
 python main.py run
 ```
 
-## Render deployment (always-on worker)
-Use a Render **Background Worker** with persistent disk.
+## Render deployment (free-tier web service)
+Use a Render **Web Service** (free tier compatible) with a tiny health server wrapper.
 
 Files included for this:
-- `render.yaml` (worker service blueprint)
-- `config.render.yaml` (paths under `/var/data`, suitable for Render disk)
-- `tools/run_render_worker.py` (init + auto-restart loop)
+- `render.yaml` (web service blueprint)
+- `config.render.yaml` (runtime paths for ephemeral filesystem)
+- `run_web.py` (runs `main.py run` + health server)
+- `health_server.py` (binds `0.0.0.0:$PORT`, serves `/` and `/health`)
 
 Steps:
 1. Push this repo to GitHub/GitLab.
@@ -126,14 +127,14 @@ Steps:
    - set `telegram.mode`
    - set `telegram.channel`
    - keep `legal.permission_acknowledged: true` only if authorized
-5. Deploy. Worker runs:
-   - `python tools/run_render_worker.py`
-   - internally does `init`, then `run`, and auto-restarts on crash.
+5. Deploy. Service runs:
+   - `python run_web.py`
+   - starts pipeline (`python main.py run`) and health endpoint in parallel.
 
 Notes:
-- For true always-on behavior, choose a Render plan that does not suspend your worker.
-- Keep Telethon session on persistent disk (`/var/data/...`) so auth survives restarts.
-- Media folders and Telethon session are persisted at `/var/data/media-pipeline/...` in `config.render.yaml`.
+- Free-tier web services can sleep when idle. Ping `/health` periodically if you need to reduce sleep time.
+- Free-tier filesystem is ephemeral. `config.render.yaml` uses `runtime/...` paths that can reset on restart/redeploy.
+- If using Telethon file sessions, re-auth may be required after container resets unless you provide `TELETHON_SESSION`.
 
 ## Telegram modes
 

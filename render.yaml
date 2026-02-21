@@ -1,10 +1,10 @@
 services:
-  - type: worker
-    name: media-pipeline-worker
+  - type: web
+    name: media-pipeline-web
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: python tools/run_render_worker.py
+    startCommand: python run_web.py
     envVars:
       - key: PIPELINE_CONFIG_PATH
         value: config.render.yaml
@@ -26,7 +26,3 @@ services:
         sync: false
       - key: BUNNY_STREAM_PLAYBACK_BASE_URL
         sync: false
-    disk:
-      name: media-pipeline-data
-      mountPath: /var/data
-      sizeGB: 10
