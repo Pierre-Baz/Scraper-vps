@@ -14,9 +14,8 @@ telegram:
     - "-1003831205768"
     - "-1001854785121"
   include_documents: true
-  # Fail fast when Railway volume is low on free bytes.
-  # 256 MiB keeps a safety buffer but allows uploads on smaller volumes.
-  download_min_free_bytes: 268435456
+  # Disable low-disk guard on small Railway volumes.
+  download_min_free_bytes: 0
   polling_interval_seconds: 10
   poll_batch_size: 100
   bot:
