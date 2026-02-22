@@ -1,37 +1,42 @@
 legal:
   require_explicit_permission: true
-  # Set true only if you own/admin the source channel or have explicit permission.
+  # Must be set to true only when you own/admin the channel or have explicit permission.
   permission_acknowledged: true
 
 database:
-  path: /data/pipeline.db
+  # Local SQLite state file (no external database service required).
+  path: pipeline.db
 
 telegram:
   mode: user # bot | user
-  # Set TELEGRAM_CHANNEL in Railway service variables. This file value is fallback only.
-  channel: "-1001234567890"
+  channel: "-1003831205768"
+  # Requests for any channel not listed here will be refused.
   allowed_channels:
-    - "-1001234567890"
+    - "-1003831205768"
+    - "-1001854785121"
+    # - "@your_public_channel"
   include_documents: true
-  # Fail fast when Railway volume is low on free bytes.
-  download_min_free_bytes: 1073741824 # 1 GiB
+  # If > 0, fail downloads when free disk is below this threshold (+ expected file size buffer).
+  download_min_free_bytes: 0
   polling_interval_seconds: 10
   poll_batch_size: 100
   bot:
     allowed_updates:
+      - message
+      - edited_message
       - channel_post
       - edited_channel_post
+    # Only these Telegram user ids can enqueue jobs via bot DM trigger.
     allowed_user_ids:
-      - 123456789
+      - 7163922099
   user:
-    # Keep Telethon session on persistent Railway volume.
-    session_name: "/data/telethon/media_pipeline"
+    session_name: "media_pipeline_server"
 
 paths:
-  incoming: /data/incoming
-  processing: /data/processing
-  ready: /data/ready
-  failed: /data/failed
+  incoming: incoming
+  processing: processing
+  ready: ready
+  failed: failed
 
 processing:
   extract_metadata: true
@@ -39,6 +44,7 @@ processing:
   thumbnail_second: 2
   transcode:
     enabled: false
+    # For Bunny Stream, keep this as mp4 or disabled (do not use hls folder output).
     format: mp4 # mp4 | hls
     max_parallel: 1
 
@@ -61,4 +67,4 @@ cdn:
 logging:
   level: INFO
   health_interval_minutes: 5
-  file: /data/pipeline.log
+  file: pipeline.log
