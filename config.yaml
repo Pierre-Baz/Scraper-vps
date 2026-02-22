@@ -12,6 +12,7 @@ telegram:
   # Requests for any channel not listed here will be refused.
   allowed_channels:
     - "-1003831205768"
+    - "-1001854785121"
     # - "@your_public_channel"
   include_documents: true
   # If > 0, fail downloads when free disk is below this threshold (+ expected file size buffer).
@@ -20,13 +21,15 @@ telegram:
   poll_batch_size: 100
   bot:
     allowed_updates:
+      - message
+      - edited_message
       - channel_post
       - edited_channel_post
     # Only these Telegram user ids can enqueue jobs via bot DM trigger.
     allowed_user_ids:
-      - 123456789
+      - 7163922099
   user:
-    session_name: "media_pipeline"
+    session_name: "media_pipeline_server"
 
 paths:
   incoming: incoming

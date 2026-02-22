@@ -1,0 +1,55 @@
+2026-02-22T13:31:48 INFO media_pipeline init_complete incoming="A:\\Private-Web\\media-pipeline\\incoming" processing="A:\\Private-Web\\media-pipeline\\processing" ready="A:\\Private-Web\\media-pipeline\\ready" failed="A:\\Private-Web\\media-pipeline\\failed"
+2026-02-22T13:40:16 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T13:40:16 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T13:40:16 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T13:41:12 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T13:42:24 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T13:42:24 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T13:42:24 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T13:42:45 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T13:46:34 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T13:46:34 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T13:46:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T13:51:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T13:56:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:01:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:06:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:11:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:16:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:21:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:26:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:31:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:36:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:41:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:46:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:51:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T14:56:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:01:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:06:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:11:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:16:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:21:34 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:24:06 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T15:25:31 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T15:25:31 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T15:25:31 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:30:33 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T15:32:10 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T15:32:10 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T15:32:10 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:37:10 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:38:33 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T15:38:41 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T15:38:41 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T15:38:41 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=0 FAILED=0
+2026-02-22T15:40:48 INFO media_pipeline trigger_queued request_id=1 user_id=7163922099 channel="-1001854785121" message_id=2659
+2026-02-22T15:40:51 INFO media_pipeline request_done request_id=1 job_id=1 created=true channel="-1001854785121" message_id=2659 requested_by="7163922099"
+2026-02-22T15:40:52 INFO media_pipeline job_transition job_id=1 from_status="NEW" to_status="PROCESSING"
+2026-02-22T15:41:17 INFO media_pipeline job_transition job_id=1 from_status="PROCESSING" to_status="DOWNLOADED"
+2026-02-22T15:41:17 WARNING media_pipeline ffprobe not found; metadata extraction is disabled.
+2026-02-22T15:41:17 WARNING media_pipeline ffmpeg not found; thumbnail and transcode features are disabled.
+2026-02-22T15:41:17 INFO media_pipeline job_transition job_id=1 from_status="DOWNLOADED" to_status="READY"
+2026-02-22T15:41:18 INFO media_pipeline job_transition job_id=1 from_status="READY" to_status="UPLOADING"
+2026-02-22T15:41:26 INFO media_pipeline job_transition job_id=1 from_status="UPLOADING" to_status="UPLOADED"
+2026-02-22T15:41:26 INFO media_pipeline job_uploaded job_id=1 worker=0 cdn_key="70f68279-014b-434c-9927-9a8f6ef2f696"
+2026-02-22T15:43:53 INFO media_pipeline worker_stopped reason=keyboard_interrupt
