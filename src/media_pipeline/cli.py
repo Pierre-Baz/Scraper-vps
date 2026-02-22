@@ -43,6 +43,7 @@ def _build_source(cfg: AppConfig, db: PipelineDB, logger: logging.Logger) -> Tel
         api_id=cfg.telegram_secrets.api_id,
         api_hash=cfg.telegram_secrets.api_hash,
         session_name=session_name,
+        session_string=cfg.telegram_secrets.session_string,
         channel_identifier=cfg.telegram.channel,
         include_documents=cfg.telegram.include_documents,
         download_min_free_bytes=cfg.telegram.download_min_free_bytes,
@@ -59,6 +60,7 @@ def _build_telethon_source(cfg: AppConfig, db: PipelineDB, logger: logging.Logge
         api_id=cfg.telegram_secrets.api_id,
         api_hash=cfg.telegram_secrets.api_hash,
         session_name=session_name,
+        session_string=cfg.telegram_secrets.session_string,
         channel_identifier=cfg.telegram.channel,
         include_documents=cfg.telegram.include_documents,
         download_min_free_bytes=cfg.telegram.download_min_free_bytes,
@@ -97,6 +99,15 @@ def _build_cdn_adapter(cfg: AppConfig) -> BunnyStreamAdapter | S3CdnAdapter:
             raise ValueError("S3 configuration is missing")
         return S3CdnAdapter(cfg.cdn.s3)
     raise ValueError(f"Unsupported CDN adapter: {cfg.cdn.adapter}")
+
+
+def _resolved_session_paths(cfg: AppConfig) -> tuple[str, Path]:
+    session_name = cfg.telegram_secrets.session_override or cfg.telegram.user.session_name
+    session_path = Path(session_name)
+    if not session_path.is_absolute():
+        session_path = (cfg.project_root / session_path).resolve()
+    session_sqlite_path = session_path if session_path.suffix else session_path.with_suffix(".session")
+    return session_name, session_sqlite_path
 
 
 def _load_runtime(
@@ -309,6 +320,69 @@ async def _doctor_resolve_channel(cfg: AppConfig, db: PipelineDB, logger: loggin
         await source.close()
 
 
+async def _authorize_telethon_session(cfg: AppConfig) -> str:
+    if not cfg.telegram_secrets.api_id or not cfg.telegram_secrets.api_hash:
+        raise ValueError("TELETHON_API_ID and TELETHON_API_HASH are required")
+
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    session_string = cfg.telegram_secrets.session_string
+    _, session_sqlite_path = _resolved_session_paths(cfg)
+
+    if session_string:
+        session_input: StringSession | str = StringSession(session_string)
+    else:
+        session_sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        session_input = str(session_sqlite_path)
+
+    client = TelegramClient(session_input, cfg.telegram_secrets.api_id, cfg.telegram_secrets.api_hash)
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            await client.start()
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telethon session authorization did not complete.")
+        return StringSession.save(client.session) or ""
+    finally:
+        await client.disconnect()
+
+
+def cmd_auth(args: argparse.Namespace) -> int:
+    cfg, db, _ = _load_runtime(
+        Path(args.config),
+        _env_arg_path(args),
+        enforce_legal_gate=False,
+        require_runtime_secrets=False,
+    )
+    try:
+        session_name, session_sqlite_path = _resolved_session_paths(cfg)
+        print("Auth setup:")
+        print(f"  mode: {cfg.telegram.mode}")
+        print(f"  telethon_session_configured: {session_name}")
+        print(f"  telethon_session_path: {session_sqlite_path}")
+        print(f"  telethon_session_string_configured: {'yes' if cfg.telegram_secrets.session_string else 'no'}")
+
+        try:
+            session_string = asyncio.run(_authorize_telethon_session(cfg))
+        except EOFError as exc:
+            raise ValueError(
+                "Interactive input was not available. Run auth in an interactive shell "
+                "(do not pipe script content into python stdin)."
+            ) from exc
+
+        print("Auth result: authorized")
+        if args.print_session_string:
+            print("")
+            print("TELETHON_SESSION_STRING (store this in Railway variables):")
+            print(session_string)
+        else:
+            print("Tip: rerun with --print-session-string to export a portable session string.")
+    finally:
+        db.close()
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     cfg, db, logger = _load_runtime(
         Path(args.config),
@@ -321,12 +395,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         ffmpeg = shutil.which("ffmpeg")
         ffprobe = shutil.which("ffprobe")
 
-        session_name = cfg.telegram_secrets.session_override or cfg.telegram.user.session_name
-        session_path = Path(session_name)
-        if not session_path.is_absolute():
-            session_path = (cfg.project_root / session_path).resolve()
-        session_sqlite_path = session_path if session_path.suffix else session_path.with_suffix(".session")
-        session_exists = session_path.exists() or session_sqlite_path.exists()
+        session_name, session_sqlite_path = _resolved_session_paths(cfg)
+        session_exists = session_sqlite_path.exists()
 
         print("Doctor report:")
         print(f"  interpreter: {sys.executable}")
@@ -339,6 +409,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"  telethon_session_configured: {session_name}")
         print(f"  telethon_session_path: {session_sqlite_path}")
         print(f"  telethon_session_exists: {'yes' if session_exists else 'no'}")
+        print(f"  telethon_session_string_configured: {'yes' if cfg.telegram_secrets.session_string else 'no'}")
         print(f"  startup_env_validation: {'OK' if not missing else 'MISSING ' + ', '.join(missing)}")
         ok, detail = asyncio.run(_doctor_resolve_channel(cfg, db, logger))
         print(f"  telegram_channel_resolve: {'OK' if ok else 'FAIL'} - {detail}")
@@ -402,6 +473,14 @@ def build_parser() -> argparse.ArgumentParser:
     backfill_cmd = subparsers.add_parser("backfill", help="Enqueue recent N messages from channel")
     backfill_cmd.add_argument("--limit", type=int, default=100, help="Number of recent messages to inspect")
     backfill_cmd.set_defaults(handler=cmd_backfill)
+
+    auth_cmd = subparsers.add_parser("auth", help="Authorize Telethon session interactively")
+    auth_cmd.add_argument(
+        "--print-session-string",
+        action="store_true",
+        help="Print TELETHON_SESSION_STRING after successful authorization",
+    )
+    auth_cmd.set_defaults(handler=cmd_auth)
 
     doctor_cmd = subparsers.add_parser("doctor", help="Run environment and runtime diagnostics")
     doctor_cmd.set_defaults(handler=cmd_doctor)

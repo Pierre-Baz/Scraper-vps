@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from telethon import TelegramClient
+from telethon.sessions import StringSession
 from telethon.tl.types import DocumentAttributeVideo, Message
 
 from ..admin_sync import AdminSyncClient
@@ -28,6 +29,7 @@ class TelethonSource(TelegramSource):
         api_id: int,
         api_hash: str,
         session_name: str,
+        session_string: str | None,
         channel_identifier: str,
         include_documents: bool,
         download_min_free_bytes: int,
@@ -37,6 +39,7 @@ class TelethonSource(TelegramSource):
         self._api_id = api_id
         self._api_hash = api_hash
         self._session_name = session_name
+        self._session_string = str(session_string).strip() if session_string else None
         self._channel_identifier = normalize_channel_identifier(channel_identifier.strip())
         self._include_documents = include_documents
         self._download_min_free_bytes = max(0, int(download_min_free_bytes))
@@ -51,15 +54,18 @@ class TelethonSource(TelegramSource):
 
     async def _ensure_client(self) -> TelegramClient:
         if self._client is None:
-            session_path = Path(self._session_name)
-            if str(session_path.parent) not in {"", "."}:
-                session_path.parent.mkdir(parents=True, exist_ok=True)
-            self._client = TelegramClient(str(session_path), self._api_id, self._api_hash)
+            if self._session_string:
+                self._client = TelegramClient(StringSession(self._session_string), self._api_id, self._api_hash)
+            else:
+                session_path = Path(self._session_name)
+                if str(session_path.parent) not in {"", "."}:
+                    session_path.parent.mkdir(parents=True, exist_ok=True)
+                self._client = TelegramClient(str(session_path), self._api_id, self._api_hash)
             await self._client.connect()
             if not await self._client.is_user_authorized():
                 raise RuntimeError(
                     "Telethon session is not authorized. Create an authorized session first "
-                    "or set TELETHON_SESSION to an existing authorized session file path."
+                    "or set TELETHON_SESSION/TELETHON_SESSION_STRING to a valid authorized session."
                 )
         return await self._ensure_connected()
 
@@ -81,7 +87,7 @@ class TelethonSource(TelegramSource):
         if not await client.is_user_authorized():
             raise RuntimeError(
                 "Telethon session is not authorized. Create an authorized session first "
-                "or set TELETHON_SESSION to an existing authorized session file path."
+                "or set TELETHON_SESSION/TELETHON_SESSION_STRING to a valid authorized session."
             )
         return client
 

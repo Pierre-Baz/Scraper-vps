@@ -39,6 +39,7 @@ Optional .env values:
   TELEGRAM_BOT_TOKEN   (needed for bot DM trigger)
   ADMIN_TOKEN          (needed for HTTP /enqueue API)
   TELETHON_SESSION
+  TELETHON_SESSION_STRING
   BUNNY_STREAM_COLLECTION_ID
   BUNNY_STREAM_PLAYBACK_BASE_URL
 
@@ -76,6 +77,12 @@ Show job/request status:
 
 Run diagnostics:
   .\venv\Scripts\python.exe main.py --config config.yaml --env .env doctor
+
+Authorize Telethon session (required once):
+  .\venv\Scripts\python.exe main.py --config config.yaml --env .env auth
+
+Authorize + print portable session string:
+  .\venv\Scripts\python.exe main.py --config config.yaml --env .env auth --print-session-string
 
 Backfill recent messages:
   .\venv\Scripts\python.exe main.py --config config.yaml --env .env backfill --limit 200
@@ -182,7 +189,7 @@ Files used:
   config.railway.yaml
 
 Railway start command:
-  python main.py --config config.railway.yaml --env .env worker
+  python main.py --config config.railway.yaml --env /dev/null worker
 
 Required Railway variables:
   TELEGRAM_CHANNEL
@@ -190,6 +197,7 @@ Required Railway variables:
   TELETHON_API_HASH
   BUNNY_STREAM_LIBRARY_ID
   BUNNY_STREAM_API_KEY
+  (optional) TELETHON_SESSION or TELETHON_SESSION_STRING
 
 Strongly recommended on Railway:
   - Attach persistent volume at /data

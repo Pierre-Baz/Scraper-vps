@@ -20,6 +20,7 @@ The runtime enforces:
 ## Core commands
 ```powershell
 python main.py init
+python main.py auth
 python main.py worker
 python main.py api --host 0.0.0.0 --port 8000
 python main.py doctor
@@ -56,6 +57,7 @@ Optional:
 - `MEDIA_PIPELINE_DB_PATH` (override local state file path)
 - `ADMIN_TOKEN` (required if using HTTP `/enqueue`)
 - `TELETHON_SESSION` (override session path/name)
+- `TELETHON_SESSION_STRING` (portable authorized Telethon StringSession)
 - `BUNNY_STREAM_COLLECTION_ID`
 - `BUNNY_STREAM_PLAYBACK_BASE_URL`
 
@@ -71,6 +73,16 @@ Set:
 ### 4) Initialize runtime
 ```powershell
 python main.py init
+```
+
+### 5) Authorize Telethon session (required once)
+```powershell
+python main.py auth
+```
+
+To export a reusable session string for Railway variables:
+```powershell
+python main.py auth --print-session-string
 ```
 
 ## Start worker
@@ -91,6 +103,7 @@ It reports:
 - `.env` load status and resolved config path
 - ffmpeg/ffprobe detection
 - Telethon session path + existence
+- whether `TELETHON_SESSION_STRING` is configured
 - startup env validation status
 - whether configured `telegram.channel` resolves via Telethon
 
@@ -190,14 +203,14 @@ Railway setup (worker):
 1. Deploy this repo as a Railway service.
 2. Attach a persistent volume mounted at `/data`.
 3. Use `railway.json` default start command:
-   - `python main.py --config config.railway.yaml --env .env worker`
+   - `python main.py --config config.railway.yaml --env /dev/null worker`
 4. Set Railway variables:
    - `TELEGRAM_CHANNEL`
    - `TELETHON_API_ID`
    - `TELETHON_API_HASH`
    - `BUNNY_STREAM_LIBRARY_ID`
    - `BUNNY_STREAM_API_KEY`
-   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `BUNNY_STREAM_COLLECTION_ID`
+   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `TELETHON_SESSION_STRING`, `BUNNY_STREAM_COLLECTION_ID`
 
 Notes:
 - `config.railway.yaml` stores DB/logs/session/media under `/data` for persistence.
@@ -220,7 +233,7 @@ Use a Render paid worker/background service if deploying on Render.
   - Ensure requested channel is in `telegram.allowed_channels`.
 
 - Telethon session unauthorized
-  - Authorize the Telethon session first (or provide valid `TELETHON_SESSION`).
+  - Authorize the Telethon session first (`python main.py auth`) or provide valid `TELETHON_SESSION` / `TELETHON_SESSION_STRING`.
   - Ensure `TELETHON_API_ID`/`TELETHON_API_HASH` are correct.
 
 - Bot trigger rejected

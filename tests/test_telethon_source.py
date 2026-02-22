@@ -89,6 +89,7 @@ def _build_source(tmp_path: Path, *, min_free_bytes: int = 0) -> tuple[TelethonS
         api_id=1234,
         api_hash="hash",
         session_name="dummy_session",
+        session_string=None,
         channel_identifier="@mychannel",
         include_documents=True,
         download_min_free_bytes=min_free_bytes,

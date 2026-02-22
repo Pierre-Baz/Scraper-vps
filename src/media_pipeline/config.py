@@ -122,6 +122,7 @@ class TelegramSecrets:
     api_id: int | None
     api_hash: str | None
     session_override: str | None
+    session_string: str | None
 
 
 @dataclass(slots=True)
@@ -441,11 +442,18 @@ def load_app_config(
         api_id = int(api_id_raw)
     api_hash = _require_env("TELETHON_API_HASH", optional=True) if require_runtime_secrets else getenv("TELETHON_API_HASH")
     session_override = _require_env("TELETHON_SESSION", optional=True) if require_runtime_secrets else getenv("TELETHON_SESSION")
+    session_string_raw = (
+        _require_env("TELETHON_SESSION_STRING", optional=True)
+        if require_runtime_secrets
+        else getenv("TELETHON_SESSION_STRING")
+    )
+    session_string = str(session_string_raw).strip() if session_string_raw else None
     telegram_secrets = TelegramSecrets(
         bot_token=bot_token,
         api_id=api_id,
         api_hash=api_hash,
         session_override=session_override,
+        session_string=session_string,
     )
     if require_runtime_secrets and mode == "bot" and not telegram_secrets.bot_token:
         raise ValueError("TELEGRAM_BOT_TOKEN is required in bot mode")

@@ -73,3 +73,36 @@ def test_relative_db_env_does_not_override_absolute_config_path(tmp_path: Path, 
 
     assert cfg.database.path.as_posix().endswith("/data/pipeline.db")
     assert cfg.database.path != (tmp_path / "pipeline.db").resolve()
+
+
+def test_telethon_session_string_loaded_from_env(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TELETHON_SESSION_STRING", "  abc123  ")
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "legal:",
+                "  require_explicit_permission: true",
+                "  permission_acknowledged: true",
+                "database:",
+                "  path: pipeline.db",
+                "telegram:",
+                "  mode: user",
+                "  channel: \"-1001854785121\"",
+                "  allowed_channels:",
+                "    - \"-1001854785121\"",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_app_config(
+        config_path=config_path,
+        env_path=tmp_path / ".env",
+        enforce_legal_gate=False,
+        require_runtime_secrets=False,
+    )
+
+    assert cfg.telegram_secrets.session_string == "abc123"
