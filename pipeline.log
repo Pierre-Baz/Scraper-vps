@@ -8,3 +8,28 @@
 2026-02-22T19:18:47 ERROR media_pipeline request_failed request_id=3 channel="-1001854785121" message_id=2659 error="RuntimeError: Telethon session is not authorized. Create an authorized session first or set TELETHON_SESSION to an existing authorized session file path."
 2026-02-22T19:23:28 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=1 FAILED=0
 2026-02-22T19:24:29 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T20:21:24 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T20:21:24 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T20:21:24 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=1 FAILED=0
+2026-02-22T20:21:32 INFO media_pipeline trigger_queued request_id=4 user_id=7163922099 channel="-1001854785121" message_id=2662
+2026-02-22T20:21:34 INFO media_pipeline request_done request_id=4 job_id=2 created=true channel="-1001854785121" message_id=2662 requested_by="7163922099"
+2026-02-22T20:21:36 INFO media_pipeline job_transition job_id=2 from_status="NEW" to_status="PROCESSING"
+2026-02-22T20:21:46 INFO media_pipeline job_transition job_id=2 from_status="PROCESSING" to_status="DOWNLOADED"
+2026-02-22T20:21:46 WARNING media_pipeline ffprobe not found; metadata extraction is disabled.
+2026-02-22T20:21:46 WARNING media_pipeline ffmpeg not found; thumbnail and transcode features are disabled.
+2026-02-22T20:21:46 INFO media_pipeline job_transition job_id=2 from_status="DOWNLOADED" to_status="READY"
+2026-02-22T20:21:47 INFO media_pipeline job_transition job_id=2 from_status="READY" to_status="UPLOADING"
+2026-02-22T20:21:50 INFO media_pipeline job_transition job_id=2 from_status="UPLOADING" to_status="UPLOADED"
+2026-02-22T20:21:50 INFO media_pipeline job_uploaded job_id=2 worker=0 cdn_key="ce3e6ebb-2e80-43c3-86c9-774ccccb0b01"
+2026-02-22T20:22:15 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T20:22:55 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T20:22:55 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T20:22:55 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=2 FAILED=0
+2026-02-22T20:23:11 WARNING media_pipeline admin_sync_skipped_not_configured source="trigger-bot" message_id=39 url_configured=false token_configured=false
+2026-02-22T20:24:05 INFO media_pipeline trigger_queued request_id=5 user_id=7163922099 channel="-1001854785121" message_id=2662
+2026-02-22T20:24:07 INFO media_pipeline request_done request_id=5 job_id=2 created=false channel="-1001854785121" message_id=2662 requested_by="7163922099"
+2026-02-22T20:25:07 WARNING media_pipeline admin_sync_skipped_not_configured source="trigger-bot" message_id=44 url_configured=false token_configured=true
+2026-02-22T20:25:29 WARNING media_pipeline admin_sync_skipped_not_configured source="trigger-bot" message_id=46 url_configured=false token_configured=true
+2026-02-22T20:25:56 WARNING media_pipeline admin_sync_skipped_not_configured source="trigger-bot" message_id=48 url_configured=false token_configured=true
+2026-02-22T20:26:02 WARNING media_pipeline admin_sync_skipped_not_configured source="trigger-bot" message_id=50 url_configured=false token_configured=true
+2026-02-22T20:26:22 INFO media_pipeline worker_stopped reason=keyboard_interrupt
