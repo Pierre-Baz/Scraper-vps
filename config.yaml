@@ -3,9 +3,16 @@ legal:
   # Must be set to true only when you own/admin the channel or have explicit permission.
   permission_acknowledged: true
 
+database:
+  path: pipeline.db
+
 telegram:
   mode: user # bot | user
   channel: "-1003831205768"
+  # Requests for any channel not listed here will be refused.
+  allowed_channels:
+    - "-1003831205768"
+    # - "@your_public_channel"
   include_documents: true
   polling_interval_seconds: 10
   poll_batch_size: 100
@@ -13,6 +20,9 @@ telegram:
     allowed_updates:
       - channel_post
       - edited_channel_post
+    # Only these Telegram user ids can enqueue jobs via bot DM trigger.
+    allowed_user_ids:
+      - 123456789
   user:
     session_name: "media_pipeline"
 
@@ -39,6 +49,9 @@ workers:
   retry_base_seconds: 5
   retry_max_seconds: 1800
   scheduler_interval_seconds: 2
+  request_poll_interval_seconds: 2
+  request_batch_size: 20
+  completion_notify_interval_seconds: 5
   dedupe_by_sha256: false
 
 cdn:
@@ -48,3 +61,4 @@ cdn:
 logging:
   level: INFO
   health_interval_minutes: 5
+  file: pipeline.log

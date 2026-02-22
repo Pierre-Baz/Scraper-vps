@@ -38,12 +38,13 @@ class PipelineRunner:
         self._queued_new: set[int] = set()
         self._queued_ready: set[int] = set()
 
-    async def run_forever(self) -> None:
+    async def run_forever(self, *, watch_source: bool = True) -> None:
         tasks = [
-            asyncio.create_task(self._watcher_loop(), name="watcher"),
             asyncio.create_task(self._scheduler_loop(), name="scheduler"),
             asyncio.create_task(self._health_loop(), name="health"),
         ]
+        if watch_source:
+            tasks.append(asyncio.create_task(self._watcher_loop(), name="watcher"))
         for idx in range(self._cfg.workers.max_concurrent_downloads):
             tasks.append(asyncio.create_task(self._download_worker(idx), name=f"download-{idx}"))
         for idx in range(self._cfg.workers.max_concurrent_uploads):

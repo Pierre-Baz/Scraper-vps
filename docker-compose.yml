@@ -1,0 +1,41 @@
+version: "3.9"
+
+services:
+  worker:
+    build: .
+    command: ["python", "main.py", "worker", "--config", "config.yaml", "--env", ".env"]
+    env_file:
+      - .env
+    environment:
+      PYTHONPATH: /app/src
+    volumes:
+      - ./:/app
+    restart: unless-stopped
+
+  api:
+    build: .
+    command:
+      [
+        "uvicorn",
+        "media_pipeline.api_server:create_app_from_env",
+        "--factory",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000"
+      ]
+    env_file:
+      - .env
+    environment:
+      PYTHONPATH: /app/src
+      MEDIA_PIPELINE_CONFIG: config.yaml
+      MEDIA_PIPELINE_ENV: .env
+    volumes:
+      - ./:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      - worker
+    restart: unless-stopped
+    profiles:
+      - api

@@ -3,9 +3,14 @@ legal:
   # Keep true only if you own/admin the channel or have explicit permission.
   permission_acknowledged: true
 
+database:
+  path: runtime/pipeline.db
+
 telegram:
   mode: bot # bot | user
   channel: "@your_channel_username_or_channel_id_or_-100..."
+  allowed_channels:
+    - "@your_channel_username_or_channel_id_or_-100..."
   include_documents: true
   polling_interval_seconds: 10
   poll_batch_size: 100
@@ -13,6 +18,8 @@ telegram:
     allowed_updates:
       - channel_post
       - edited_channel_post
+    allowed_user_ids:
+      - 123456789
   user:
     # Free web services are ephemeral; keep session file in local runtime dir.
     session_name: "runtime/telethon/media_pipeline"
@@ -39,6 +46,9 @@ workers:
   retry_base_seconds: 5
   retry_max_seconds: 1800
   scheduler_interval_seconds: 2
+  request_poll_interval_seconds: 2
+  request_batch_size: 20
+  completion_notify_interval_seconds: 5
   dedupe_by_sha256: false
 
 cdn:
@@ -48,3 +58,4 @@ cdn:
 logging:
   level: INFO
   health_interval_minutes: 5
+  file: runtime/pipeline.log

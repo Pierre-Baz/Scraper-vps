@@ -32,12 +32,13 @@ class TelethonSource(TelegramSource):
         self._api_id = api_id
         self._api_hash = api_hash
         self._session_name = session_name
-        self._channel_identifier = channel_identifier
+        self._channel_identifier = channel_identifier.strip()
         self._include_documents = include_documents
         self._db = db
         self._logger = logger
         self._client: TelegramClient | None = None
-        self._entity: Any = None
+        self._default_entity: Any = None
+        self._entity_cache: dict[str, Any] = {}
         self._pending_title_media: list[TelegramMedia] = self._load_pending_title_media()
         self._admin_sync = AdminSyncClient(logger)
 
@@ -54,32 +55,51 @@ class TelethonSource(TelegramSource):
                     "or set TELETHON_SESSION to an existing authorized session file path."
                 )
 
-        if self._entity is None:
-            ident = str(self._channel_identifier).strip()
-
-            try:
-                self._entity = await self._client.get_entity(ident)
-            except Exception:
-                target = ident
-                async for dialog in self._client.iter_dialogs():
-                    if not dialog.is_channel:
-                        continue
-                    entity_id = getattr(dialog.entity, "id", None)
-                    if entity_id is None:
-                        continue
-                    entity_id_str = str(entity_id)
-                    if target == entity_id_str or target == f"-100{entity_id_str}":
-                        self._entity = dialog.entity
-                        break
-
-                if self._entity is None:
-                    raise ValueError(
-                        f'Cannot resolve channel "{ident}". '
-                        "Use a channel @username, an invite link, or ensure your account is a member of the channel."
-                    )
         return self._client
 
-    def _parse_message(self, message: Message) -> TelegramMedia | None:
+    async def _resolve_entity(self, channel_identifier: str | None = None) -> Any:
+        ident = str(channel_identifier or self._channel_identifier).strip()
+        if not ident:
+            raise ValueError("Channel identifier is empty")
+        if ident in self._entity_cache:
+            return self._entity_cache[ident]
+
+        client = await self._ensure_client()
+        try:
+            entity = await client.get_entity(ident)
+            self._entity_cache[ident] = entity
+            if ident == self._channel_identifier:
+                self._default_entity = entity
+            return entity
+        except Exception:
+            target = ident.lower()
+            matched: Any = None
+            async for dialog in client.iter_dialogs():
+                if not dialog.is_channel:
+                    continue
+                entity_id = getattr(dialog.entity, "id", None)
+                if entity_id is None:
+                    continue
+                entity_id_str = str(entity_id)
+                candidates = {entity_id_str, f"-100{entity_id_str}"}
+                username = getattr(dialog.entity, "username", None)
+                if username:
+                    candidates.update({str(username).lower(), f"@{str(username).lower()}"})
+                if target in {candidate.lower() for candidate in candidates}:
+                    matched = dialog.entity
+                    break
+
+            if matched is None:
+                raise ValueError(
+                    f'Cannot resolve channel "{ident}". '
+                    "Use a channel @username, or ensure your account is a member of the channel."
+                )
+            self._entity_cache[ident] = matched
+            if ident == self._channel_identifier:
+                self._default_entity = matched
+            return matched
+
+    def _parse_message(self, message: Message, *, channel_identifier: str | None = None) -> TelegramMedia | None:
         if not message or not message.id:
             return None
 
@@ -113,7 +133,10 @@ class TelethonSource(TelegramSource):
             filename = f"message_{message.id}{ext}"
 
         peer_id = getattr(message.peer_id, "channel_id", None)
-        chat_id = str(peer_id) if peer_id is not None else str(self._channel_identifier)
+        if peer_id is not None:
+            chat_id = f"-100{peer_id}"
+        else:
+            chat_id = str(channel_identifier or self._channel_identifier)
 
         return TelegramMedia(
             message_id=int(message.id),
@@ -164,9 +187,10 @@ class TelethonSource(TelegramSource):
 
     async def poll_new_media(self, limit: int | None = None) -> list[TelegramMedia]:
         client = await self._ensure_client()
+        entity = await self._resolve_entity(self._channel_identifier)
         last_seen_message_id = int(self._db.get_state("user_last_message_id", "0") or 0)
         fetched_messages = await client.get_messages(
-            self._entity,
+            entity,
             limit=limit or 100,
             min_id=last_seen_message_id,
         )
@@ -199,7 +223,8 @@ class TelethonSource(TelegramSource):
 
     async def backfill(self, limit: int) -> list[TelegramMedia]:
         client = await self._ensure_client()
-        messages = await client.get_messages(self._entity, limit=max(1, limit))
+        entity = await self._resolve_entity(self._channel_identifier)
+        messages = await client.get_messages(entity, limit=max(1, limit))
         ordered_messages = sorted(messages, key=lambda msg: int(msg.id) if msg and msg.id else 0)
         pending_media: list[TelegramMedia] = []
         matched_media: list[TelegramMedia] = []
@@ -218,10 +243,14 @@ class TelethonSource(TelegramSource):
     async def download_media(self, job: dict[str, Any], destination_dir: Path) -> Path:
         destination_dir.mkdir(parents=True, exist_ok=True)
         client = await self._ensure_client()
+        channel_identifier = str(job.get("telegram_chat_id") or self._channel_identifier).strip()
+        entity = await self._resolve_entity(channel_identifier)
         message_id = int(job["telegram_message_id"])
-        message = await client.get_messages(self._entity, ids=message_id)
+        message = await client.get_messages(entity, ids=message_id)
         if message is None:
-            raise RuntimeError(f"Telegram message {message_id} not found during download")
+            raise RuntimeError(
+                f"Telegram message {message_id} not found during download for channel {channel_identifier}"
+            )
 
         preferred = job.get("original_filename")
         if not preferred and getattr(message, "file", None):
@@ -233,6 +262,26 @@ class TelethonSource(TelegramSource):
             raise RuntimeError(f"Failed to download media for Telegram message {message_id}")
         output_path = Path(output).resolve()
         return output_path
+
+    async def resolve_media(
+        self,
+        *,
+        channel_identifier: str,
+        message_id: int,
+        title: str | None = None,
+    ) -> TelegramMedia:
+        client = await self._ensure_client()
+        entity = await self._resolve_entity(channel_identifier)
+        message = await client.get_messages(entity, ids=int(message_id))
+        if message is None:
+            raise RuntimeError(f"Telegram message {message_id} was not found in {channel_identifier}")
+
+        media = self._parse_message(message, channel_identifier=channel_identifier)
+        if media is None:
+            raise RuntimeError(f"Telegram message {message_id} in {channel_identifier} does not contain a supported video")
+        if title:
+            media.title = title.strip() or None
+        return media
 
     async def close(self) -> None:
         if self._client is not None:

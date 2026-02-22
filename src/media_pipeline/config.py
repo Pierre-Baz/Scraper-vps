@@ -26,6 +26,7 @@ class PathsConfig:
 @dataclass(slots=True)
 class TelegramBotConfig:
     allowed_updates: list[str]
+    allowed_user_ids: list[int]
 
 
 @dataclass(slots=True)
@@ -37,6 +38,7 @@ class TelegramUserConfig:
 class TelegramConfig:
     mode: str
     channel: str
+    allowed_channels: list[str]
     include_documents: bool
     polling_interval_seconds: int
     poll_batch_size: int
@@ -67,6 +69,9 @@ class WorkersConfig:
     retry_base_seconds: int
     retry_max_seconds: int
     scheduler_interval_seconds: int
+    request_poll_interval_seconds: int
+    request_batch_size: int
+    completion_notify_interval_seconds: int
     dedupe_by_sha256: bool
 
 
@@ -74,6 +79,12 @@ class WorkersConfig:
 class LoggingConfig:
     level: str
     health_interval_minutes: int
+    file: Path
+
+
+@dataclass(slots=True)
+class DatabaseConfig:
+    path: Path
 
 
 @dataclass(slots=True)
@@ -116,6 +127,7 @@ class AppConfig:
     env_file: Path
     legal: LegalConfig
     paths: PathsConfig
+    database: DatabaseConfig
     telegram: TelegramConfig
     processing: ProcessingConfig
     workers: WorkersConfig
@@ -138,10 +150,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "telegram": {
         "mode": "bot",
         "channel": "",
+        "allowed_channels": [],
         "include_documents": True,
         "polling_interval_seconds": 10,
         "poll_batch_size": 100,
-        "bot": {"allowed_updates": ["channel_post"]},
+        "bot": {
+            "allowed_updates": ["channel_post"],
+            "allowed_user_ids": [],
+        },
         "user": {"session_name": "media_pipeline"},
     },
     "processing": {
@@ -161,11 +177,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "retry_base_seconds": 5,
         "retry_max_seconds": 1800,
         "scheduler_interval_seconds": 2,
+        "request_poll_interval_seconds": 2,
+        "request_batch_size": 20,
+        "completion_notify_interval_seconds": 5,
         "dedupe_by_sha256": False,
     },
     "logging": {
         "level": "INFO",
         "health_interval_minutes": 5,
+        "file": "pipeline.log",
+    },
+    "database": {
+        "path": "pipeline.db",
     },
     "cdn": {
         "adapter": "bunny_stream",
@@ -241,6 +264,9 @@ def load_app_config(
         failed=(project_root / path_data["failed"]).resolve(),
     )
 
+    database_data = merged.get("database", {})
+    database = DatabaseConfig(path=(project_root / str(database_data.get("path", "pipeline.db"))).resolve())
+
     telegram_data = merged["telegram"]
     mode = str(getenv("TELEGRAM_MODE", telegram_data.get("mode", "bot"))).lower().strip()
     if mode not in {"bot", "user"}:
@@ -248,15 +274,33 @@ def load_app_config(
     channel = str(getenv("TELEGRAM_CHANNEL", telegram_data.get("channel", ""))).strip()
     if not channel:
         raise ValueError("telegram.channel is required")
+    allowed_channels_raw = telegram_data.get("allowed_channels", [])
+    if not isinstance(allowed_channels_raw, list):
+        raise ValueError("telegram.allowed_channels must be a YAML list")
+    allowed_channels = [str(item).strip() for item in allowed_channels_raw if str(item).strip()]
+    bot_data = telegram_data.get("bot", {})
+    allowed_user_ids_raw = bot_data.get("allowed_user_ids", [])
+    if not isinstance(allowed_user_ids_raw, list):
+        raise ValueError("telegram.bot.allowed_user_ids must be a YAML list")
+    allowed_user_ids: list[int] = []
+    for raw in allowed_user_ids_raw:
+        try:
+            allowed_user_ids.append(int(raw))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid telegram.bot.allowed_user_ids value: {raw}") from exc
     telegram = TelegramConfig(
         mode=mode,
         channel=channel,
+        allowed_channels=allowed_channels,
         include_documents=bool(telegram_data.get("include_documents", True)),
         polling_interval_seconds=_as_positive_int(
             telegram_data.get("polling_interval_seconds", 10), "telegram.polling_interval_seconds"
         ),
         poll_batch_size=_as_positive_int(telegram_data.get("poll_batch_size", 100), "telegram.poll_batch_size"),
-        bot=TelegramBotConfig(allowed_updates=list(telegram_data.get("bot", {}).get("allowed_updates", ["channel_post"]))),
+        bot=TelegramBotConfig(
+            allowed_updates=list(bot_data.get("allowed_updates", ["channel_post"])),
+            allowed_user_ids=allowed_user_ids,
+        ),
         user=TelegramUserConfig(session_name=str(telegram_data.get("user", {}).get("session_name", "media_pipeline"))),
     )
 
@@ -285,6 +329,15 @@ def load_app_config(
         scheduler_interval_seconds=_as_positive_int(
             worker_data.get("scheduler_interval_seconds", 2), "workers.scheduler_interval_seconds"
         ),
+        request_poll_interval_seconds=_as_positive_int(
+            worker_data.get("request_poll_interval_seconds", 2),
+            "workers.request_poll_interval_seconds",
+        ),
+        request_batch_size=_as_positive_int(worker_data.get("request_batch_size", 20), "workers.request_batch_size"),
+        completion_notify_interval_seconds=_as_positive_int(
+            worker_data.get("completion_notify_interval_seconds", 5),
+            "workers.completion_notify_interval_seconds",
+        ),
         dedupe_by_sha256=bool(worker_data.get("dedupe_by_sha256", False)),
     )
 
@@ -293,6 +346,7 @@ def load_app_config(
         health_interval_minutes=_as_positive_int(
             merged["logging"].get("health_interval_minutes", 5), "logging.health_interval_minutes"
         ),
+        file=(project_root / str(merged["logging"].get("file", "pipeline.log"))).resolve(),
     )
 
     cdn_data = merged["cdn"]
@@ -370,6 +424,7 @@ def load_app_config(
         env_file=effective_env_path,
         legal=legal,
         paths=paths,
+        database=database,
         telegram=telegram,
         processing=processing,
         workers=workers,
@@ -382,3 +437,5 @@ def load_app_config(
 def ensure_directories(cfg: AppConfig) -> None:
     for folder in [cfg.paths.incoming, cfg.paths.processing, cfg.paths.ready, cfg.paths.failed]:
         folder.mkdir(parents=True, exist_ok=True)
+    cfg.database.path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.logging.file.parent.mkdir(parents=True, exist_ok=True)

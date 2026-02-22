@@ -63,3 +63,38 @@ def test_schedule_retry_moves_to_failed_after_limit(tmp_path: Path) -> None:
         assert retries_2 == 2
     finally:
         db.close()
+
+
+def test_request_lifecycle(tmp_path: Path) -> None:
+    db = PipelineDB(tmp_path / "test.db")
+    db.init_schema()
+    try:
+        request_id = db.insert_request(
+            channel_identifier="-1001234567890",
+            message_id=44,
+            title="Title",
+            requested_by="api",
+        )
+        queued = db.get_request(request_id)
+        assert queued is not None
+        assert queued["status"] == "NEW"
+
+        db.mark_request_done(request_id, pipeline_job_id=10)
+        done = db.get_request(request_id)
+        assert done is not None
+        assert done["status"] == "DONE"
+        assert done["pipeline_job_id"] == 10
+
+        request_id_2 = db.insert_request(
+            channel_identifier="-1001234567890",
+            message_id=45,
+            title=None,
+            requested_by="api",
+        )
+        db.mark_request_failed(request_id_2, error="bad")
+        failed = db.get_request(request_id_2)
+        assert failed is not None
+        assert failed["status"] == "FAILED"
+        assert failed["error"] == "bad"
+    finally:
+        db.close()
