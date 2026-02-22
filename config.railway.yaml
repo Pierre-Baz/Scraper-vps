@@ -15,7 +15,8 @@ telegram:
     - "-1001854785121"
   include_documents: true
   # Fail fast when Railway volume is low on free bytes.
-  download_min_free_bytes: 1073741824 # 1 GiB
+  # 256 MiB keeps a safety buffer but allows uploads on smaller volumes.
+  download_min_free_bytes: 268435456
   polling_interval_seconds: 10
   poll_batch_size: 100
   bot:
