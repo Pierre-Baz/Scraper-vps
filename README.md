@@ -12,7 +12,7 @@ The runtime enforces:
 - Accepts enqueue triggers from:
   - Telegram bot DM (allowlisted users only)
   - Optional HTTP endpoint (`POST /enqueue`)
-- Stores requests/jobs/state in MongoDB (`jobs`, `requests`, `state` collections)
+- Stores requests/jobs/state in a local SQLite file (`pipeline.db` by default)
 - Downloads media from Telegram via **Telethon** (server-side bandwidth, not home internet)
 - Processes media and uploads to Bunny Stream using existing adapter
 - Logs to `pipeline.log`
@@ -47,14 +47,13 @@ pip install -r requirements.txt
 
 ### 2) Configure `.env`
 Required for worker runtime:
-- MongoDB: `MEDIA_PIPELINE_MONGO_URI` (or `MONGODB_URI`)
 - User mode: `TELETHON_API_ID`, `TELETHON_API_HASH`
 - Bot mode: `TELEGRAM_BOT_TOKEN`
 - Bunny Stream adapter: `BUNNY_STREAM_LIBRARY_ID`, `BUNNY_STREAM_API_KEY`
 
 Optional:
 - `TELEGRAM_BOT_TOKEN` (required if using bot DM trigger)
-- `MEDIA_PIPELINE_MONGO_DB` (defaults to `media_pipeline`)
+- `MEDIA_PIPELINE_DB_PATH` (override local state file path)
 - `ADMIN_TOKEN` (required if using HTTP `/enqueue`)
 - `TELETHON_SESSION` (override session path/name)
 - `BUNNY_STREAM_COLLECTION_ID`
@@ -63,7 +62,7 @@ Optional:
 ### 3) Configure `config.yaml`
 Set:
 - `legal.permission_acknowledged: true` (only if authorized)
-- `database.name` (MongoDB database name; env override: `MEDIA_PIPELINE_MONGO_DB`)
+- `database.path` (local SQLite path, default `pipeline.db`)
 - `telegram.channel` (default channel for `msg_id=<id>`)
 - `telegram.allowed_channels` (enforced allowlist for all triggers)
 - `telegram.bot.allowed_user_ids` (DM trigger allowlist)
@@ -149,12 +148,11 @@ curl -X POST http://localhost:8000/enqueue \
   -d '{"message_id":44}'
 ```
 
-## MongoDB state
-Database collections:
+## Local state (SQLite)
+SQLite tables:
 - `jobs`
 - `requests`
 - `state`
-- `counters`
 
 Request lifecycle:
 - `NEW` -> worker resolves media and creates/enqueues job
@@ -183,7 +181,7 @@ docker compose logs -f worker
 docker compose logs -f api
 ```
 
-The compose file runs a local `mongodb` service with a persisted `mongo-data` volume, and mounts project folders for logs/media artifacts.
+The compose file mounts project folders for logs/media artifacts and stores state in local SQLite (`database.path`).
 
 ### Option B: Fly.io / Railway
 Use a true worker/background service (always-on), not only request-driven web handlers.
@@ -192,7 +190,7 @@ Railway setup (worker):
 1. Deploy this repo as a Railway service.
 2. Attach a persistent volume mounted at `/data`.
 3. Use `railway.json` default start command:
-   - `python main.py worker --config config.railway.yaml --env .env`
+   - `python main.py --config config.railway.yaml --env .env worker`
 4. Set Railway variables:
    - `TELEGRAM_CHANNEL`
    - `TELETHON_API_ID`
@@ -231,5 +229,5 @@ Use a Render paid worker/background service if deploying on Render.
 - HTTP enqueue returns 401
   - Verify `X-Admin-Token` matches `ADMIN_TOKEN`.
 
-- Startup validation missing Mongo URI
-  - Set `MEDIA_PIPELINE_MONGO_URI` (or `MONGODB_URI`) in your `.env`.
+- Database path issues
+  - Ensure `database.path` (or `MEDIA_PIPELINE_DB_PATH`) points to a writable file location.

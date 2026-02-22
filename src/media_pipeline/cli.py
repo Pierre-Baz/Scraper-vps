@@ -113,9 +113,7 @@ def _load_runtime(
         require_runtime_secrets=require_runtime_secrets,
     )
     ensure_directories(cfg)
-    if not cfg.database.mongo_uri:
-        raise ValueError("MEDIA_PIPELINE_MONGO_URI or MONGODB_URI is required")
-    db = PipelineDB(cfg.database.mongo_uri, cfg.database.name)
+    db = PipelineDB(cfg.database.path)
     db.init_schema()
     logger = setup_logging(cfg.logging.level, cfg.logging.file)
     return cfg, db, logger
@@ -335,6 +333,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"  env_file: {cfg.env_file}")
         print(f"  env_loaded: {'yes' if cfg.env_loaded else 'no'}")
         print(f"  config_path: {Path(args.config).resolve()}")
+        print(f"  state_path: {cfg.database.path}")
         print(f"  ffmpeg: {ffmpeg or 'not found'}")
         print(f"  ffprobe: {ffprobe or 'not found'}")
         print(f"  telethon_session_configured: {session_name}")

@@ -17,4 +17,4 @@ RUN pip install --upgrade pip \
 
 COPY . .
 
-CMD ["python", "main.py", "worker", "--config", "config.yaml", "--env", ".env"]
+CMD ["python", "main.py", "--config", "config.yaml", "--env", ".env", "worker"]

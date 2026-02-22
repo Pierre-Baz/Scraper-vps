@@ -4,9 +4,8 @@ legal:
   permission_acknowledged: true
 
 database:
-  # MongoDB connection URI must come from env:
-  # MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI).
-  name: media_pipeline
+  # Local SQLite state file (no external database service required).
+  path: pipeline.db
 
 telegram:
   mode: user # bot | user

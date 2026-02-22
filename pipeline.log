@@ -53,3 +53,4 @@
 2026-02-22T15:41:26 INFO media_pipeline job_transition job_id=1 from_status="UPLOADING" to_status="UPLOADED"
 2026-02-22T15:41:26 INFO media_pipeline job_uploaded job_id=1 worker=0 cdn_key="70f68279-014b-434c-9927-9a8f6ef2f696"
 2026-02-22T15:43:53 INFO media_pipeline worker_stopped reason=keyboard_interrupt
+2026-02-22T18:20:33 INFO media_pipeline init_complete incoming="A:\\Private-Web\\media-pipeline\\incoming" processing="A:\\Private-Web\\media-pipeline\\processing" ready="A:\\Private-Web\\media-pipeline\\ready" failed="A:\\Private-Web\\media-pipeline\\failed"

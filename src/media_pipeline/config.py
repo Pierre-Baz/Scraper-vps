@@ -87,8 +87,7 @@ class LoggingConfig:
 
 @dataclass(slots=True)
 class DatabaseConfig:
-    mongo_uri: str | None
-    name: str
+    path: Path
 
 
 @dataclass(slots=True)
@@ -194,7 +193,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "file": "pipeline.log",
     },
     "database": {
-        "name": "media_pipeline",
+        "path": "pipeline.db",
     },
     "cdn": {
         "adapter": "bunny_stream",
@@ -273,20 +272,15 @@ def load_app_config(
     )
 
     database_data = merged.get("database", {})
-    mongo_uri_raw = (
-        getenv("MEDIA_PIPELINE_MONGO_URI")
-        or getenv("MONGODB_URI")
-        or database_data.get("mongo_uri")
-        or ""
-    )
-    mongo_uri = str(mongo_uri_raw).strip() or None
-    database_name = str(getenv("MEDIA_PIPELINE_MONGO_DB", database_data.get("name", "media_pipeline"))).strip()
-    if not database_name:
-        raise ValueError("database.name (or MEDIA_PIPELINE_MONGO_DB) is required")
-    database = DatabaseConfig(
-        mongo_uri=mongo_uri,
-        name=database_name,
-    )
+    database_path_raw = str(getenv("MEDIA_PIPELINE_DB_PATH", database_data.get("path", "pipeline.db"))).strip()
+    if not database_path_raw:
+        raise ValueError("database.path (or MEDIA_PIPELINE_DB_PATH) is required")
+    database_path = Path(database_path_raw).expanduser()
+    if not database_path.is_absolute():
+        database_path = (project_root / database_path).resolve()
+    else:
+        database_path = database_path.resolve()
+    database = DatabaseConfig(path=database_path)
 
     telegram_data = merged["telegram"]
     mode = str(getenv("TELEGRAM_MODE", telegram_data.get("mode", "bot"))).lower().strip()
@@ -460,8 +454,6 @@ def load_app_config(
 
 def runtime_missing_env_vars(cfg: AppConfig) -> list[str]:
     missing: list[str] = []
-    if not cfg.database.mongo_uri:
-        missing.append("MEDIA_PIPELINE_MONGO_URI or MONGODB_URI")
     if cfg.telegram.mode == "user":
         if not cfg.telegram_secrets.api_id:
             missing.append("TELETHON_API_ID")

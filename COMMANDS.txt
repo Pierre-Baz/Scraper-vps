@@ -29,14 +29,13 @@ Install dependencies:
   .\venv\Scripts\python.exe -m pip install -r requirements.txt
 
 Required .env values for worker:
-  MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI)
   TELETHON_API_ID
   TELETHON_API_HASH
   BUNNY_STREAM_LIBRARY_ID
   BUNNY_STREAM_API_KEY
 
 Optional .env values:
-  MEDIA_PIPELINE_MONGO_DB (default: media_pipeline)
+  MEDIA_PIPELINE_DB_PATH (overrides database.path)
   TELEGRAM_BOT_TOKEN   (needed for bot DM trigger)
   ADMIN_TOKEN          (needed for HTTP /enqueue API)
   TELETHON_SESSION
@@ -48,7 +47,7 @@ Important config.yaml values:
   telegram.allowed_channels: [ ... ]
   telegram.bot.allowed_user_ids: [ ... ]
   telegram.download_min_free_bytes: 0 (set > 0 to fail fast on low disk)
-  database.name: media_pipeline
+  database.path: pipeline.db
   logging.file: pipeline.log
 
 
@@ -60,7 +59,7 @@ General format:
 Show help:
   .\venv\Scripts\python.exe main.py --help
 
-Initialize folders + database schema:
+Initialize folders + local SQLite schema:
   .\venv\Scripts\python.exe main.py --config config.yaml --env .env init
 
 Start worker service (recommended main process):
@@ -183,7 +182,7 @@ Files used:
   config.railway.yaml
 
 Railway start command:
-  python main.py worker --config config.railway.yaml --env .env
+  python main.py --config config.railway.yaml --env .env worker
 
 Required Railway variables:
   TELEGRAM_CHANNEL
@@ -222,5 +221,5 @@ Unauthorized bot DM:
 Worker not processing:
   - Check pipeline.log
   - Run status command
-  - Verify MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI)
+  - Verify database.path (or MEDIA_PIPELINE_DB_PATH) is writable
   - Verify TELETHON_API_ID / TELETHON_API_HASH / Bunny env vars

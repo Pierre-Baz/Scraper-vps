@@ -30,9 +30,7 @@ services:
         sync: false
       - key: BUNNY_STREAM_PLAYBACK_BASE_URL
         sync: false
-      - key: MEDIA_PIPELINE_MONGO_URI
-        sync: false
-      - key: MEDIA_PIPELINE_MONGO_DB
+      - key: MEDIA_PIPELINE_DB_PATH
         sync: false
       - key: ADMIN_SYNC_URL
         sync: false
