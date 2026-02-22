@@ -8,9 +8,9 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from .config import ensure_directories, load_app_config
+from .config import ensure_directories, load_app_config, runtime_missing_env_vars
 from .db import PipelineDB
-from .trigger_parser import canonicalize_channel_identifier, is_channel_allowed
+from .trigger_parser import is_channel_allowed, normalize_channel_identifier
 
 
 class EnqueuePayload(BaseModel):
@@ -28,6 +28,12 @@ def create_app(config_path: str = "config.yaml", env_path: str = ".env") -> Fast
         require_runtime_secrets=False,
     )
     ensure_directories(cfg)
+    missing = runtime_missing_env_vars(cfg)
+    if missing:
+        raise ValueError(
+            "API startup validation failed. Missing required environment variables: "
+            + ", ".join(missing)
+        )
 
     db = PipelineDB(cfg.database.path)
     db.init_schema()
@@ -49,7 +55,7 @@ def create_app(config_path: str = "config.yaml", env_path: str = ".env") -> Fast
     @app.post("/enqueue")
     def enqueue(payload: EnqueuePayload, _: Any = Depends(verify_admin_token)) -> dict[str, Any]:
         channel_raw = payload.channel or cfg.telegram.channel
-        channel_identifier = canonicalize_channel_identifier(channel_raw)
+        channel_identifier = normalize_channel_identifier(channel_raw)
         if not is_channel_allowed(channel_identifier, cfg.telegram.allowed_channels):
             raise HTTPException(status_code=403, detail="Channel is not allowlisted")
 

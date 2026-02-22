@@ -22,6 +22,7 @@ The runtime enforces:
 python main.py init
 python main.py worker
 python main.py api --host 0.0.0.0 --port 8000
+python main.py doctor
 python main.py status
 python main.py retry-failed --to NEW
 python main.py retry-failed --to READY
@@ -46,10 +47,9 @@ pip install -r requirements.txt
 
 ### 2) Configure `.env`
 Required for worker runtime:
-- `TELETHON_API_ID`
-- `TELETHON_API_HASH`
-- `BUNNY_STREAM_LIBRARY_ID`
-- `BUNNY_STREAM_API_KEY`
+- User mode: `TELETHON_API_ID`, `TELETHON_API_HASH`
+- Bot mode: `TELEGRAM_BOT_TOKEN`
+- Bunny Stream adapter: `BUNNY_STREAM_LIBRARY_ID`, `BUNNY_STREAM_API_KEY`
 
 Optional:
 - `TELEGRAM_BOT_TOKEN` (required if using bot DM trigger)
@@ -64,6 +64,7 @@ Set:
 - `telegram.channel` (default channel for `msg_id=<id>`)
 - `telegram.allowed_channels` (enforced allowlist for all triggers)
 - `telegram.bot.allowed_user_ids` (DM trigger allowlist)
+- Optional safety: `telegram.download_min_free_bytes` (fail fast when disk is too low)
 
 ### 4) Initialize runtime
 ```powershell
@@ -76,6 +77,20 @@ python main.py worker
 ```
 
 This keeps running until SIGINT/CTRL+C.
+
+## Doctor command
+Run diagnostics:
+```powershell
+python main.py doctor
+```
+
+It reports:
+- interpreter path
+- `.env` load status and resolved config path
+- ffmpeg/ffprobe detection
+- Telethon session path + existence
+- startup env validation status
+- whether configured `telegram.channel` resolves via Telethon
 
 ## Trigger via Telegram bot DM
 Bot accepts only users in `telegram.bot.allowed_user_ids`.

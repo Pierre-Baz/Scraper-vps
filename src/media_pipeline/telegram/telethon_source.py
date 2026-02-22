@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import shutil
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, Message
 
 from ..admin_sync import AdminSyncClient
 from ..db import PipelineDB
+from ..logging_utils import kv_event
+from ..trigger_parser import normalize_channel_identifier
 from ..types import TelegramMedia
 from ..utils import is_sync_command, is_video_candidate, parse_title_command, sanitize_filename, safe_join
 from .base import TelegramSource
@@ -26,19 +30,22 @@ class TelethonSource(TelegramSource):
         session_name: str,
         channel_identifier: str,
         include_documents: bool,
+        download_min_free_bytes: int,
         db: PipelineDB,
         logger: logging.Logger,
     ) -> None:
         self._api_id = api_id
         self._api_hash = api_hash
         self._session_name = session_name
-        self._channel_identifier = channel_identifier.strip()
+        self._channel_identifier = normalize_channel_identifier(channel_identifier.strip())
         self._include_documents = include_documents
+        self._download_min_free_bytes = max(0, int(download_min_free_bytes))
         self._db = db
         self._logger = logger
         self._client: TelegramClient | None = None
         self._default_entity: Any = None
         self._entity_cache: dict[str, Any] = {}
+        self._max_client_retries = 4
         self._pending_title_media: list[TelegramMedia] = self._load_pending_title_media()
         self._admin_sync = AdminSyncClient(logger)
 
@@ -54,40 +61,118 @@ class TelethonSource(TelegramSource):
                     "Telethon session is not authorized. Create an authorized session first "
                     "or set TELETHON_SESSION to an existing authorized session file path."
                 )
+        return await self._ensure_connected()
 
-        return self._client
+    async def _ensure_connected(self, *, force_reconnect: bool = False) -> TelegramClient:
+        client = self._client
+        if client is None:
+            raise RuntimeError("Telethon client was not initialized")
+
+        if force_reconnect:
+            self._clear_entity_cache()
+            try:
+                if client.is_connected():
+                    await client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+
+        if not client.is_connected():
+            await client.connect()
+        if not await client.is_user_authorized():
+            raise RuntimeError(
+                "Telethon session is not authorized. Create an authorized session first "
+                "or set TELETHON_SESSION to an existing authorized session file path."
+            )
+        return client
+
+    async def _run_with_reconnect(
+        self,
+        *,
+        operation: str,
+        call: Callable[[TelegramClient], Awaitable[Any]],
+    ) -> Any:
+        last_exc: Exception | None = None
+        for attempt in range(1, self._max_client_retries + 1):
+            force_reconnect = attempt > 1
+            client = await self._ensure_connected(force_reconnect=force_reconnect)
+            try:
+                return await call(client)
+            except Exception as exc:  # noqa: BLE001
+                if not self._is_disconnect_error(exc) or attempt >= self._max_client_retries:
+                    raise
+                last_exc = exc
+                backoff_seconds = min(2 ** (attempt - 1), 8)
+                self._logger.warning(
+                    kv_event(
+                        "telethon_reconnect_retry",
+                        operation=operation,
+                        attempt=attempt,
+                        backoff_seconds=backoff_seconds,
+                        error=str(exc),
+                    )
+                )
+                self._clear_entity_cache()
+                await asyncio.sleep(backoff_seconds)
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError(f"Unexpected reconnect failure during {operation}")
+
+    @staticmethod
+    def _is_disconnect_error(exc: Exception) -> bool:
+        if isinstance(exc, ConnectionError):
+            return True
+        message = str(exc).lower()
+        return "disconnected" in message or "not connected" in message
+
+    def _clear_entity_cache(self) -> None:
+        self._entity_cache.clear()
+        self._default_entity = None
 
     async def _resolve_entity(self, channel_identifier: str | None = None) -> Any:
-        ident = str(channel_identifier or self._channel_identifier).strip()
+        ident = normalize_channel_identifier(str(channel_identifier or self._channel_identifier).strip())
         if not ident:
             raise ValueError("Channel identifier is empty")
         if ident in self._entity_cache:
             return self._entity_cache[ident]
 
-        client = await self._ensure_client()
+        await self._ensure_client()
         try:
-            entity = await client.get_entity(ident)
+            entity = await self._run_with_reconnect(
+                operation="get_entity",
+                call=lambda client: client.get_entity(ident),
+            )
             self._entity_cache[ident] = entity
             if ident == self._channel_identifier:
                 self._default_entity = entity
             return entity
         except Exception:
-            target = ident.lower()
+            target_candidates = {ident.lower()}
+            if ident.startswith("@"):
+                target_candidates.add(ident[1:].lower())
+            if ident.startswith("-100") and len(ident) > 4:
+                target_candidates.add(ident[4:].lower())
             matched: Any = None
-            async for dialog in client.iter_dialogs():
-                if not dialog.is_channel:
-                    continue
-                entity_id = getattr(dialog.entity, "id", None)
-                if entity_id is None:
-                    continue
-                entity_id_str = str(entity_id)
-                candidates = {entity_id_str, f"-100{entity_id_str}"}
-                username = getattr(dialog.entity, "username", None)
-                if username:
-                    candidates.update({str(username).lower(), f"@{str(username).lower()}"})
-                if target in {candidate.lower() for candidate in candidates}:
-                    matched = dialog.entity
-                    break
+
+            async def resolve_from_dialogs(client: TelegramClient) -> Any:
+                async for dialog in client.iter_dialogs():
+                    if not dialog.is_channel:
+                        continue
+                    entity_id = getattr(dialog.entity, "id", None)
+                    if entity_id is None:
+                        continue
+                    entity_id_str = str(entity_id)
+                    candidates = {entity_id_str.lower(), f"-100{entity_id_str}".lower()}
+                    username = getattr(dialog.entity, "username", None)
+                    if username:
+                        candidates.update({str(username).lower(), f"@{str(username).lower()}"})
+                    if target_candidates.intersection(candidates):
+                        return dialog.entity
+                return None
+
+            matched = await self._run_with_reconnect(
+                operation="resolve_entity_iter_dialogs",
+                call=resolve_from_dialogs,
+            )
 
             if matched is None:
                 raise ValueError(
@@ -136,7 +221,7 @@ class TelethonSource(TelegramSource):
         if peer_id is not None:
             chat_id = f"-100{peer_id}"
         else:
-            chat_id = str(channel_identifier or self._channel_identifier)
+            chat_id = normalize_channel_identifier(str(channel_identifier or self._channel_identifier))
 
         return TelegramMedia(
             message_id=int(message.id),
@@ -186,13 +271,16 @@ class TelethonSource(TelegramSource):
             self._logger.exception("admin_sync_error source=user message_id=%s error=%s", message_id, str(exc))
 
     async def poll_new_media(self, limit: int | None = None) -> list[TelegramMedia]:
-        client = await self._ensure_client()
+        await self._ensure_client()
         entity = await self._resolve_entity(self._channel_identifier)
         last_seen_message_id = int(self._db.get_state("user_last_message_id", "0") or 0)
-        fetched_messages = await client.get_messages(
-            entity,
-            limit=limit or 100,
-            min_id=last_seen_message_id,
+        fetched_messages = await self._run_with_reconnect(
+            operation="poll_get_messages",
+            call=lambda client: client.get_messages(
+                entity,
+                limit=limit or 100,
+                min_id=last_seen_message_id,
+            ),
         )
         ordered_messages = sorted(fetched_messages, key=lambda msg: int(msg.id) if msg and msg.id else 0)
         matched_media: list[TelegramMedia] = []
@@ -222,9 +310,12 @@ class TelethonSource(TelegramSource):
         return matched_media
 
     async def backfill(self, limit: int) -> list[TelegramMedia]:
-        client = await self._ensure_client()
+        await self._ensure_client()
         entity = await self._resolve_entity(self._channel_identifier)
-        messages = await client.get_messages(entity, limit=max(1, limit))
+        messages = await self._run_with_reconnect(
+            operation="backfill_get_messages",
+            call=lambda client: client.get_messages(entity, limit=max(1, limit)),
+        )
         ordered_messages = sorted(messages, key=lambda msg: int(msg.id) if msg and msg.id else 0)
         pending_media: list[TelegramMedia] = []
         matched_media: list[TelegramMedia] = []
@@ -242,26 +333,52 @@ class TelethonSource(TelegramSource):
 
     async def download_media(self, job: dict[str, Any], destination_dir: Path) -> Path:
         destination_dir.mkdir(parents=True, exist_ok=True)
-        client = await self._ensure_client()
+        await self._ensure_client()
         channel_identifier = str(job.get("telegram_chat_id") or self._channel_identifier).strip()
         entity = await self._resolve_entity(channel_identifier)
         message_id = int(job["telegram_message_id"])
-        message = await client.get_messages(entity, ids=message_id)
+        message = await self._run_with_reconnect(
+            operation="download_get_message",
+            call=lambda client: client.get_messages(entity, ids=message_id),
+        )
         if message is None:
             raise RuntimeError(
                 f"Telegram message {message_id} not found during download for channel {channel_identifier}"
             )
+
+        expected_size = None
+        if getattr(message, "file", None) is not None and getattr(message.file, "size", None) is not None:
+            expected_size = int(message.file.size)
+        elif job.get("file_size") is not None:
+            expected_size = int(job["file_size"])
+        self._assert_disk_space(destination_dir, expected_size)
 
         preferred = job.get("original_filename")
         if not preferred and getattr(message, "file", None):
             preferred = getattr(message.file, "name", None)
         safe_name = sanitize_filename(preferred, fallback=f"{message_id}.bin")
         target = safe_join(destination_dir, f"{message_id}_{safe_name}")
-        output = await client.download_media(message, file=str(target))
-        if not output:
-            raise RuntimeError(f"Failed to download media for Telegram message {message_id}")
-        output_path = Path(output).resolve()
-        return output_path
+        temp_target = safe_join(destination_dir, f"{target.name}.part")
+        if temp_target.exists():
+            temp_target.unlink()
+
+        try:
+            output = await self._run_with_reconnect(
+                operation="download_media",
+                call=lambda client: client.download_media(message, file=str(temp_target)),
+            )
+            if not output:
+                raise RuntimeError(f"Failed to download media for Telegram message {message_id}")
+
+            downloaded_path = Path(output).resolve()
+            if not downloaded_path.exists():
+                raise RuntimeError(f"Temporary download file was not created: {downloaded_path}")
+            os.replace(str(downloaded_path), str(target))
+            return target.resolve()
+        except Exception:
+            if temp_target.exists():
+                temp_target.unlink()
+            raise
 
     async def resolve_media(
         self,
@@ -270,9 +387,12 @@ class TelethonSource(TelegramSource):
         message_id: int,
         title: str | None = None,
     ) -> TelegramMedia:
-        client = await self._ensure_client()
+        await self._ensure_client()
         entity = await self._resolve_entity(channel_identifier)
-        message = await client.get_messages(entity, ids=int(message_id))
+        message = await self._run_with_reconnect(
+            operation="resolve_media_get_message",
+            call=lambda client: client.get_messages(entity, ids=int(message_id)),
+        )
         if message is None:
             raise RuntimeError(f"Telegram message {message_id} was not found in {channel_identifier}")
 
@@ -282,6 +402,15 @@ class TelethonSource(TelegramSource):
         if title:
             media.title = title.strip() or None
         return media
+
+    async def resolve_channel_entity(self, channel_identifier: str | None = None) -> dict[str, str | None]:
+        entity = await self._resolve_entity(channel_identifier or self._channel_identifier)
+        username = getattr(entity, "username", None)
+        entity_id = getattr(entity, "id", None)
+        return {
+            "id": str(entity_id) if entity_id is not None else None,
+            "username": f"@{username}" if username else None,
+        }
 
     async def close(self) -> None:
         if self._client is not None:
@@ -310,3 +439,19 @@ class TelethonSource(TelegramSource):
     def _save_pending_title_media(self) -> None:
         serialized = [asdict(media) for media in self._pending_title_media]
         self._db.set_state("user_pending_title_media", json.dumps(serialized, separators=(",", ":")))
+
+    def _assert_disk_space(self, destination_dir: Path, expected_size_bytes: int | None) -> None:
+        if self._download_min_free_bytes <= 0:
+            return
+
+        usage = shutil.disk_usage(destination_dir)
+        expected = max(0, int(expected_size_bytes or 0))
+        required_free = self._download_min_free_bytes + expected
+        if usage.free >= required_free:
+            return
+
+        raise RuntimeError(
+            "Insufficient free disk space for Telegram download. "
+            f"path={destination_dir} free_bytes={usage.free} required_free_bytes={required_free} "
+            f"(configured_min_free_bytes={self._download_min_free_bytes}, expected_download_bytes={expected})"
+        )

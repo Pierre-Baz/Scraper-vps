@@ -4,10 +4,12 @@ import argparse
 import asyncio
 import logging
 from pathlib import Path
+import shutil
+import sys
 from typing import Sequence
 
 from .cdn import BunnyStreamAdapter, S3CdnAdapter
-from .config import AppConfig, ensure_directories, load_app_config
+from .config import AppConfig, ensure_directories, load_app_config, runtime_missing_env_vars
 from .db import PipelineDB
 from .logging_utils import kv_event, setup_logging
 from .pipeline import PipelineRunner
@@ -15,6 +17,11 @@ from .processing import MediaProcessor
 from .telegram import BotApiSource, TelethonSource, TelegramSource
 from .types import JobStatus
 from .worker import WorkerService
+
+
+def _env_arg_path(args: argparse.Namespace) -> Path:
+    value = str(getattr(args, "env", ".env") or ".env").strip() or ".env"
+    return Path(value)
 
 
 def _build_source(cfg: AppConfig, db: PipelineDB, logger: logging.Logger) -> TelegramSource:
@@ -38,6 +45,7 @@ def _build_source(cfg: AppConfig, db: PipelineDB, logger: logging.Logger) -> Tel
         session_name=session_name,
         channel_identifier=cfg.telegram.channel,
         include_documents=cfg.telegram.include_documents,
+        download_min_free_bytes=cfg.telegram.download_min_free_bytes,
         db=db,
         logger=logger,
     )
@@ -53,25 +61,30 @@ def _build_telethon_source(cfg: AppConfig, db: PipelineDB, logger: logging.Logge
         session_name=session_name,
         channel_identifier=cfg.telegram.channel,
         include_documents=cfg.telegram.include_documents,
+        download_min_free_bytes=cfg.telegram.download_min_free_bytes,
         db=db,
         logger=logger,
     )
 
 
-def _validate_worker_runtime(cfg: AppConfig) -> None:
-    if not cfg.telegram_secrets.api_id or not cfg.telegram_secrets.api_hash:
-        raise ValueError("worker mode requires TELETHON_API_ID and TELETHON_API_HASH")
-
-    if cfg.cdn.adapter == "bunny_stream":
-        if not cfg.cdn.bunny_stream:
-            raise ValueError("Bunny Stream configuration is missing")
-        if cfg.cdn.bunny_stream.library_id <= 0 or not cfg.cdn.bunny_stream.api_key:
-            raise ValueError("worker mode requires BUNNY_STREAM_LIBRARY_ID and BUNNY_STREAM_API_KEY")
-    elif cfg.cdn.adapter == "s3":
-        if not cfg.cdn.s3:
-            raise ValueError("S3 configuration is missing")
-        if not cfg.cdn.s3.bucket or not cfg.cdn.s3.access_key_id or not cfg.cdn.s3.secret_access_key:
-            raise ValueError("worker mode requires CDN_S3_BUCKET, CDN_S3_ACCESS_KEY_ID, and CDN_S3_SECRET_ACCESS_KEY")
+def _validate_runtime_requirements(cfg: AppConfig, logger: logging.Logger, *, command: str) -> None:
+    missing = runtime_missing_env_vars(cfg)
+    if not missing:
+        return
+    logger.error(
+        kv_event(
+            "startup_validation_failed",
+            command=command,
+            missing=missing,
+            env_file=str(cfg.env_file),
+            mode=cfg.telegram.mode,
+            cdn_adapter=cfg.cdn.adapter,
+        )
+    )
+    raise ValueError(
+        f"{command} missing required environment variables: {', '.join(missing)}. "
+        f"Set them in {cfg.env_file} or process environment."
+    )
 
 
 def _build_cdn_adapter(cfg: AppConfig) -> BunnyStreamAdapter | S3CdnAdapter:
@@ -109,7 +122,7 @@ def _load_runtime(
 def cmd_init(args: argparse.Namespace) -> int:
     cfg, db, logger = _load_runtime(
         Path(args.config),
-        Path(args.env) if args.env else None,
+        _env_arg_path(args),
         enforce_legal_gate=False,
         require_runtime_secrets=False,
     )
@@ -133,7 +146,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     cfg, db, _ = _load_runtime(
         Path(args.config),
-        Path(args.env) if args.env else None,
+        _env_arg_path(args),
         enforce_legal_gate=False,
         require_runtime_secrets=False,
     )
@@ -160,7 +173,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_retry_failed(args: argparse.Namespace) -> int:
     cfg, db, logger = _load_runtime(
         Path(args.config),
-        Path(args.env) if args.env else None,
+        _env_arg_path(args),
         enforce_legal_gate=False,
         require_runtime_secrets=False,
     )
@@ -194,11 +207,12 @@ async def _run_pipeline(cfg: AppConfig, db: PipelineDB, logger: logging.Logger) 
 def cmd_run(args: argparse.Namespace) -> int:
     cfg, db, logger = _load_runtime(
         Path(args.config),
-        Path(args.env) if args.env else None,
+        _env_arg_path(args),
         enforce_legal_gate=True,
-        require_runtime_secrets=True,
+        require_runtime_secrets=False,
     )
     try:
+        _validate_runtime_requirements(cfg, logger, command="run")
         try:
             asyncio.run(_run_pipeline(cfg, db, logger))
         except KeyboardInterrupt:
@@ -230,12 +244,12 @@ async def _run_worker(cfg: AppConfig, db: PipelineDB, logger: logging.Logger) ->
 def cmd_worker(args: argparse.Namespace) -> int:
     cfg, db, logger = _load_runtime(
         Path(args.config),
-        Path(args.env) if args.env else None,
+        _env_arg_path(args),
         enforce_legal_gate=True,
         require_runtime_secrets=False,
     )
     try:
-        _validate_worker_runtime(cfg)
+        _validate_runtime_requirements(cfg, logger, command="worker")
         try:
             asyncio.run(_run_worker(cfg, db, logger))
         except KeyboardInterrupt:
@@ -268,13 +282,65 @@ async def _run_backfill(cfg: AppConfig, db: PipelineDB, logger: logging.Logger, 
 def cmd_backfill(args: argparse.Namespace) -> int:
     cfg, db, logger = _load_runtime(
         Path(args.config),
-        Path(args.env) if args.env else None,
+        _env_arg_path(args),
         enforce_legal_gate=True,
-        require_runtime_secrets=True,
+        require_runtime_secrets=False,
     )
     try:
+        _validate_runtime_requirements(cfg, logger, command="backfill")
         inserted = asyncio.run(_run_backfill(cfg, db, logger, args.limit))
         print(f"Backfill inserted {inserted} jobs")
+    finally:
+        db.close()
+    return 0
+
+
+async def _doctor_resolve_channel(cfg: AppConfig, db: PipelineDB, logger: logging.Logger) -> tuple[bool, str]:
+    if not cfg.telegram_secrets.api_id or not cfg.telegram_secrets.api_hash:
+        return False, "Skipped: TELETHON_API_ID/TELETHON_API_HASH not set"
+
+    source = _build_telethon_source(cfg, db, logger)
+    try:
+        resolved = await source.resolve_channel_entity(cfg.telegram.channel)
+        return True, f"Resolved id={resolved.get('id')} username={resolved.get('username') or '-'}"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Failed: {type(exc).__name__}: {str(exc)}"
+    finally:
+        await source.close()
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    cfg, db, logger = _load_runtime(
+        Path(args.config),
+        _env_arg_path(args),
+        enforce_legal_gate=False,
+        require_runtime_secrets=False,
+    )
+    try:
+        missing = runtime_missing_env_vars(cfg)
+        ffmpeg = shutil.which("ffmpeg")
+        ffprobe = shutil.which("ffprobe")
+
+        session_name = cfg.telegram_secrets.session_override or cfg.telegram.user.session_name
+        session_path = Path(session_name)
+        if not session_path.is_absolute():
+            session_path = (cfg.project_root / session_path).resolve()
+        session_sqlite_path = session_path if session_path.suffix else session_path.with_suffix(".session")
+        session_exists = session_path.exists() or session_sqlite_path.exists()
+
+        print("Doctor report:")
+        print(f"  interpreter: {sys.executable}")
+        print(f"  env_file: {cfg.env_file}")
+        print(f"  env_loaded: {'yes' if cfg.env_loaded else 'no'}")
+        print(f"  config_path: {Path(args.config).resolve()}")
+        print(f"  ffmpeg: {ffmpeg or 'not found'}")
+        print(f"  ffprobe: {ffprobe or 'not found'}")
+        print(f"  telethon_session_configured: {session_name}")
+        print(f"  telethon_session_path: {session_sqlite_path}")
+        print(f"  telethon_session_exists: {'yes' if session_exists else 'no'}")
+        print(f"  startup_env_validation: {'OK' if not missing else 'MISSING ' + ', '.join(missing)}")
+        ok, detail = asyncio.run(_doctor_resolve_channel(cfg, db, logger))
+        print(f"  telegram_channel_resolve: {'OK' if ok else 'FAIL'} - {detail}")
     finally:
         db.close()
     return 0
@@ -288,7 +354,18 @@ def cmd_api(args: argparse.Namespace) -> int:
 
     from .api_server import create_app
 
-    app = create_app(config_path=str(args.config), env_path=str(args.env) if args.env else ".env")
+    cfg, db, logger = _load_runtime(
+        Path(args.config),
+        _env_arg_path(args),
+        enforce_legal_gate=True,
+        require_runtime_secrets=False,
+    )
+    try:
+        _validate_runtime_requirements(cfg, logger, command="api")
+    finally:
+        db.close()
+
+    app = create_app(config_path=str(args.config), env_path=str(_env_arg_path(args)))
     uvicorn.run(
         app,
         host=str(args.host),
@@ -324,6 +401,9 @@ def build_parser() -> argparse.ArgumentParser:
     backfill_cmd = subparsers.add_parser("backfill", help="Enqueue recent N messages from channel")
     backfill_cmd.add_argument("--limit", type=int, default=100, help="Number of recent messages to inspect")
     backfill_cmd.set_defaults(handler=cmd_backfill)
+
+    doctor_cmd = subparsers.add_parser("doctor", help="Run environment and runtime diagnostics")
+    doctor_cmd.set_defaults(handler=cmd_doctor)
 
     api_cmd = subparsers.add_parser("api", help="Run optional HTTP enqueue API server")
     api_cmd.add_argument("--host", default="0.0.0.0", help="Bind host")

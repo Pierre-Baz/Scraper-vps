@@ -6,9 +6,18 @@ from media_pipeline.trigger_parser import (
     ParsedTrigger,
     TriggerParseError,
     is_channel_allowed,
+    normalize_channel_identifier,
     parse_forwarded_trigger,
     parse_trigger_text,
 )
+
+
+def test_normalize_channel_identifier_supported_forms() -> None:
+    assert normalize_channel_identifier("-1001854785121") == "-1001854785121"
+    assert normalize_channel_identifier("1854785121") == "-1001854785121"
+    assert normalize_channel_identifier("@MyChannel_123") == "@mychannel_123"
+    assert normalize_channel_identifier("https://t.me/c/1854785121/44") == "-1001854785121"
+    assert normalize_channel_identifier("https://t.me/MyChannel_123/77") == "@mychannel_123"
 
 
 def test_parse_t_me_internal_link() -> None:

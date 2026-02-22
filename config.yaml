@@ -14,6 +14,8 @@ telegram:
     - "-1003831205768"
     # - "@your_public_channel"
   include_documents: true
+  # If > 0, fail downloads when free disk is below this threshold (+ expected file size buffer).
+  download_min_free_bytes: 0
   polling_interval_seconds: 10
   poll_batch_size: 100
   bot:

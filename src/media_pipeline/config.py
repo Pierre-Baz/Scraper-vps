@@ -8,6 +8,8 @@ from typing import Any
 import yaml
 from dotenv import load_dotenv
 
+from .trigger_parser import normalize_channel_identifier
+
 
 @dataclass(slots=True)
 class LegalConfig:
@@ -40,6 +42,7 @@ class TelegramConfig:
     channel: str
     allowed_channels: list[str]
     include_documents: bool
+    download_min_free_bytes: int
     polling_interval_seconds: int
     poll_batch_size: int
     bot: TelegramBotConfig
@@ -125,6 +128,7 @@ class TelegramSecrets:
 class AppConfig:
     project_root: Path
     env_file: Path
+    env_loaded: bool
     legal: LegalConfig
     paths: PathsConfig
     database: DatabaseConfig
@@ -152,6 +156,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "channel": "",
         "allowed_channels": [],
         "include_documents": True,
+        "download_min_free_bytes": 0,
         "polling_interval_seconds": 10,
         "poll_batch_size": 100,
         "bot": {
@@ -242,8 +247,10 @@ def load_app_config(
     merged = _merge_dicts(DEFAULT_CONFIG, raw_from_file)
 
     effective_env_path = (env_path or (project_root / ".env")).resolve()
+    env_loaded = False
     if effective_env_path.exists():
-        load_dotenv(effective_env_path)
+        load_dotenv(effective_env_path, override=False)
+        env_loaded = True
 
     legal_data = merged["legal"]
     legal = LegalConfig(
@@ -274,10 +281,11 @@ def load_app_config(
     channel = str(getenv("TELEGRAM_CHANNEL", telegram_data.get("channel", ""))).strip()
     if not channel:
         raise ValueError("telegram.channel is required")
+    channel = normalize_channel_identifier(channel)
     allowed_channels_raw = telegram_data.get("allowed_channels", [])
     if not isinstance(allowed_channels_raw, list):
         raise ValueError("telegram.allowed_channels must be a YAML list")
-    allowed_channels = [str(item).strip() for item in allowed_channels_raw if str(item).strip()]
+    allowed_channels = [normalize_channel_identifier(str(item).strip()) for item in allowed_channels_raw if str(item).strip()]
     bot_data = telegram_data.get("bot", {})
     allowed_user_ids_raw = bot_data.get("allowed_user_ids", [])
     if not isinstance(allowed_user_ids_raw, list):
@@ -293,6 +301,7 @@ def load_app_config(
         channel=channel,
         allowed_channels=allowed_channels,
         include_documents=bool(telegram_data.get("include_documents", True)),
+        download_min_free_bytes=max(0, int(telegram_data.get("download_min_free_bytes", 0) or 0)),
         polling_interval_seconds=_as_positive_int(
             telegram_data.get("polling_interval_seconds", 10), "telegram.polling_interval_seconds"
         ),
@@ -422,6 +431,7 @@ def load_app_config(
     return AppConfig(
         project_root=project_root,
         env_file=effective_env_path,
+        env_loaded=env_loaded,
         legal=legal,
         paths=paths,
         database=database,
@@ -432,6 +442,24 @@ def load_app_config(
         cdn=cdn,
         telegram_secrets=telegram_secrets,
     )
+
+
+def runtime_missing_env_vars(cfg: AppConfig) -> list[str]:
+    missing: list[str] = []
+    if cfg.telegram.mode == "user":
+        if not cfg.telegram_secrets.api_id:
+            missing.append("TELETHON_API_ID")
+        if not cfg.telegram_secrets.api_hash:
+            missing.append("TELETHON_API_HASH")
+    if cfg.telegram.mode == "bot" and not cfg.telegram_secrets.bot_token:
+        missing.append("TELEGRAM_BOT_TOKEN")
+
+    if cfg.cdn.adapter == "bunny_stream":
+        if not cfg.cdn.bunny_stream or cfg.cdn.bunny_stream.library_id <= 0:
+            missing.append("BUNNY_STREAM_LIBRARY_ID")
+        if not cfg.cdn.bunny_stream or not cfg.cdn.bunny_stream.api_key:
+            missing.append("BUNNY_STREAM_API_KEY")
+    return sorted(set(missing))
 
 
 def ensure_directories(cfg: AppConfig) -> None:

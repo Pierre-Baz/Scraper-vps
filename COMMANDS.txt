@@ -45,6 +45,7 @@ Important config.yaml values:
   legal.permission_acknowledged: true
   telegram.allowed_channels: [ ... ]
   telegram.bot.allowed_user_ids: [ ... ]
+  telegram.download_min_free_bytes: 0 (set > 0 to fail fast on low disk)
   database.path: pipeline.db
   logging.file: pipeline.log
 
@@ -71,6 +72,9 @@ Legacy mode (channel watcher + workers):
 
 Show job/request status:
   .\venv\Scripts\python.exe main.py --config config.yaml --env .env status
+
+Run diagnostics:
+  .\venv\Scripts\python.exe main.py --config config.yaml --env .env doctor
 
 Backfill recent messages:
   .\venv\Scripts\python.exe main.py --config config.yaml --env .env backfill --limit 200

@@ -19,6 +19,8 @@ _TME_PUBLIC_LINK_RE = re.compile(
     r"https?://t\.me/(?P<channel>[A-Za-z0-9_]{4,})/(?P<message_id>\d+)",
     flags=re.IGNORECASE,
 )
+_TME_C_CHANNEL_RE = re.compile(r"https?://t\.me/c/(?P<channel>\d+)(?:/\d+)?/?", flags=re.IGNORECASE)
+_TME_PUBLIC_CHANNEL_RE = re.compile(r"https?://t\.me/(?P<channel>[A-Za-z0-9_]{4,})(?:/\d+)?/?", flags=re.IGNORECASE)
 _KV_CHANNEL_RE = re.compile(r"(?i)\bchannel\s*=\s*(?P<channel>[^\s]+)")
 _KV_MESSAGE_RE = re.compile(r"(?i)\bmsg(?:_id)?\s*=\s*(?P<message_id>\d+)")
 _RAW_CHANNEL_MESSAGE_RE = re.compile(
@@ -41,10 +43,21 @@ class TriggerParseError(ValueError):
     pass
 
 
-def canonicalize_channel_identifier(raw: str, *, from_internal_link: bool = False) -> str:
+def normalize_channel_identifier(raw: str) -> str:
     token = _trim_token(raw)
     if not token:
         raise TriggerParseError(f"Missing channel identifier.\n{TRIGGER_USAGE}")
+
+    c_channel_match = _TME_C_CHANNEL_RE.fullmatch(token)
+    if c_channel_match:
+        return f"-100{c_channel_match.group('channel')}"
+
+    public_channel_match = _TME_PUBLIC_CHANNEL_RE.fullmatch(token)
+    if public_channel_match:
+        username = public_channel_match.group("channel").strip().lower()
+        if username == "c":
+            raise TriggerParseError(f"Invalid t.me channel link: {raw}\n{TRIGGER_USAGE}")
+        return f"@{username}"
 
     if token.startswith("@"):
         username = token[1:].strip().lower()
@@ -53,29 +66,34 @@ def canonicalize_channel_identifier(raw: str, *, from_internal_link: bool = Fals
         return f"@{username}"
 
     if re.fullmatch(r"-?\d+", token):
-        digits = token.lstrip("-")
-        if from_internal_link:
-            return f"-100{digits}"
+        if token.startswith("-100"):
+            return token
         if token.startswith("-"):
             return token
-        return token
+        return f"-100{token}"
 
-    return f"@{token.lower()}"
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,}", token):
+        return f"@{token.lower()}"
+    return token
+
+
+def canonicalize_channel_identifier(raw: str, *, from_internal_link: bool = False) -> str:
+    if from_internal_link:
+        return normalize_channel_identifier(f"-100{_trim_token(raw).lstrip('-')}")
+    return normalize_channel_identifier(raw)
 
 
 def is_channel_allowed(channel_identifier: str, allowed_channels: Sequence[str]) -> bool:
-    normalized_allowed = {canonicalize_channel_identifier(item) for item in allowed_channels if str(item).strip()}
+    normalized_allowed: set[str] = set()
+    for item in allowed_channels:
+        if not str(item).strip():
+            continue
+        normalized_allowed.update(_channel_variants(normalize_channel_identifier(item)))
     if not normalized_allowed:
         return True
 
-    normalized_channel = canonicalize_channel_identifier(channel_identifier)
-    if normalized_channel in normalized_allowed:
-        return True
-    if normalized_channel.startswith("@") and normalized_channel[1:] in normalized_allowed:
-        return True
-    if normalized_channel.startswith("-100") and normalized_channel[4:] in normalized_allowed:
-        return True
-    return False
+    normalized_channel = normalize_channel_identifier(channel_identifier)
+    return bool(normalized_allowed.intersection(_channel_variants(normalized_channel)))
 
 
 def parse_trigger_text(text: str, *, default_channel: str | None = None) -> ParsedTrigger:
@@ -93,7 +111,7 @@ def parse_trigger_text(text: str, *, default_channel: str | None = None) -> Pars
         if not channel_raw:
             raise TriggerParseError(f"Missing channel for msg_id.\n{TRIGGER_USAGE}")
         return ParsedTrigger(
-            channel_identifier=canonicalize_channel_identifier(channel_raw),
+            channel_identifier=normalize_channel_identifier(channel_raw),
             message_id=message_id,
             title=title,
         )
@@ -101,7 +119,7 @@ def parse_trigger_text(text: str, *, default_channel: str | None = None) -> Pars
     c_link = _TME_C_LINK_RE.search(text_without_title)
     if c_link:
         return ParsedTrigger(
-            channel_identifier=canonicalize_channel_identifier(c_link.group("channel"), from_internal_link=True),
+            channel_identifier=normalize_channel_identifier(c_link.group(0)),
             message_id=int(c_link.group("message_id")),
             title=title,
         )
@@ -109,7 +127,7 @@ def parse_trigger_text(text: str, *, default_channel: str | None = None) -> Pars
     public_link = _TME_PUBLIC_LINK_RE.search(text_without_title)
     if public_link and public_link.group("channel").lower() != "c":
         return ParsedTrigger(
-            channel_identifier=canonicalize_channel_identifier(public_link.group("channel")),
+            channel_identifier=normalize_channel_identifier(public_link.group(0)),
             message_id=int(public_link.group("message_id")),
             title=title,
         )
@@ -117,7 +135,7 @@ def parse_trigger_text(text: str, *, default_channel: str | None = None) -> Pars
     raw_match = _RAW_CHANNEL_MESSAGE_RE.search(text_without_title)
     if raw_match:
         return ParsedTrigger(
-            channel_identifier=canonicalize_channel_identifier(raw_match.group("channel")),
+            channel_identifier=normalize_channel_identifier(raw_match.group("channel")),
             message_id=int(raw_match.group("message_id")),
             title=title,
         )
@@ -136,9 +154,9 @@ def parse_forwarded_trigger(
         return None
 
     if forward_chat_username:
-        channel = canonicalize_channel_identifier(f"@{forward_chat_username}")
+        channel = normalize_channel_identifier(f"@{forward_chat_username}")
     elif forward_chat_id is not None:
-        channel = canonicalize_channel_identifier(str(forward_chat_id))
+        channel = normalize_channel_identifier(str(forward_chat_id))
     else:
         return None
 
@@ -183,3 +201,14 @@ def _extract_title(text: str) -> tuple[str | None, str]:
 
 def _trim_token(value: str) -> str:
     return str(value).strip().rstrip(").,;]")
+
+
+def _channel_variants(normalized: str) -> set[str]:
+    variants = {normalized}
+    if normalized.startswith("@"):
+        variants.add(normalized[1:])
+    if normalized.startswith("-100") and len(normalized) > 4:
+        raw = normalized[4:]
+        variants.add(raw)
+        variants.add(f"-{raw}")
+    return variants

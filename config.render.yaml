@@ -12,6 +12,7 @@ telegram:
   allowed_channels:
     - "@your_channel_username_or_channel_id_or_-100..."
   include_documents: true
+  download_min_free_bytes: 0
   polling_interval_seconds: 10
   poll_batch_size: 100
   bot:
