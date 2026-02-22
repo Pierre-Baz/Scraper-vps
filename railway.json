@@ -1,6 +1,6 @@
 {
   "$schema": "https://railway.app/railway.schema.json",
   "deploy": {
-    "startCommand": "python main.py worker --config config.railway.yaml --env .env"
+    "startCommand": "python main.py --config config.railway.yaml --env .env worker"
   }
 }
