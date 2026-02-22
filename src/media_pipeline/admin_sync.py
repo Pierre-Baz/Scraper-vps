@@ -21,23 +21,27 @@ class AdminSyncClient:
             self._timeout_seconds = 30
         self._session = requests.Session()
 
-    def is_configured(self) -> bool:
-        return bool(self._url and self._token)
+    def is_configured(self, *, token_override: str | None = None) -> bool:
+        token = (token_override or "").strip() or self._token
+        return bool(self._url and token)
 
-    def trigger(self, *, source: str, message_id: int) -> bool:
-        if not self.is_configured():
+    def trigger(self, *, source: str, message_id: int, token_override: str | None = None) -> bool:
+        token = (token_override or "").strip() or self._token
+        if not self._url or not token:
             self._logger.warning(
                 kv_event(
                     "admin_sync_skipped_not_configured",
                     source=source,
                     message_id=message_id,
+                    url_configured=bool(self._url),
+                    token_configured=bool(token),
                 )
             )
             return False
 
         response = self._session.post(
             self._url,
-            headers={self._header_name: self._token},
+            headers={self._header_name: token},
             timeout=self._timeout_seconds,
         )
         response.raise_for_status()

@@ -12,7 +12,7 @@ The runtime enforces:
 - Accepts enqueue triggers from:
   - Telegram bot DM (allowlisted users only)
   - Optional HTTP endpoint (`POST /enqueue`)
-- Stores requests/jobs in SQLite (`pipeline.db`)
+- Stores requests/jobs/state in MongoDB (`jobs`, `requests`, `state` collections)
 - Downloads media from Telegram via **Telethon** (server-side bandwidth, not home internet)
 - Processes media and uploads to Bunny Stream using existing adapter
 - Logs to `pipeline.log`
@@ -47,12 +47,14 @@ pip install -r requirements.txt
 
 ### 2) Configure `.env`
 Required for worker runtime:
+- MongoDB: `MEDIA_PIPELINE_MONGO_URI` (or `MONGODB_URI`)
 - User mode: `TELETHON_API_ID`, `TELETHON_API_HASH`
 - Bot mode: `TELEGRAM_BOT_TOKEN`
 - Bunny Stream adapter: `BUNNY_STREAM_LIBRARY_ID`, `BUNNY_STREAM_API_KEY`
 
 Optional:
 - `TELEGRAM_BOT_TOKEN` (required if using bot DM trigger)
+- `MEDIA_PIPELINE_MONGO_DB` (defaults to `media_pipeline`)
 - `ADMIN_TOKEN` (required if using HTTP `/enqueue`)
 - `TELETHON_SESSION` (override session path/name)
 - `BUNNY_STREAM_COLLECTION_ID`
@@ -61,6 +63,7 @@ Optional:
 ### 3) Configure `config.yaml`
 Set:
 - `legal.permission_acknowledged: true` (only if authorized)
+- `database.name` (MongoDB database name; env override: `MEDIA_PIPELINE_MONGO_DB`)
 - `telegram.channel` (default channel for `msg_id=<id>`)
 - `telegram.allowed_channels` (enforced allowlist for all triggers)
 - `telegram.bot.allowed_user_ids` (DM trigger allowlist)
@@ -102,6 +105,8 @@ Accepted message formats:
 - `-1001854785121:44`
 - `channel=-1001854785121 msg_id=44`
 - `msg_id=44` (uses `telegram.channel`)
+- `-s sync` (trigger admin sync endpoint using `ADMIN_SYNC_URL` + `ADMIN_SYNC_TOKEN`)
+- `-s sync <token>` or `-s sync "<token>"` (same trigger, token override from message)
 - Optional title:
   - `title=My Nice Video`
   - `channel=-1001854785121 msg_id=44 title=My Nice Video`
@@ -144,11 +149,12 @@ curl -X POST http://localhost:8000/enqueue \
   -d '{"message_id":44}'
 ```
 
-## SQLite state
-`pipeline.db` contains:
+## MongoDB state
+Database collections:
 - `jobs`
 - `requests`
 - `state`
+- `counters`
 
 Request lifecycle:
 - `NEW` -> worker resolves media and creates/enqueues job
@@ -177,14 +183,30 @@ docker compose logs -f worker
 docker compose logs -f api
 ```
 
-The compose file mounts the project directory so `pipeline.db`, `pipeline.log`, and media folders persist on host.
+The compose file runs a local `mongodb` service with a persisted `mongo-data` volume, and mounts project folders for logs/media artifacts.
 
 ### Option B: Fly.io / Railway
-Use a true worker process (always-on background process), not only web request handlers.
+Use a true worker/background service (always-on), not only request-driven web handlers.
 
-Recommended process commands:
-- worker: `python main.py worker`
-- optional API: `uvicorn media_pipeline.api_server:create_app_from_env --factory --host 0.0.0.0 --port $PORT`
+Railway setup (worker):
+1. Deploy this repo as a Railway service.
+2. Attach a persistent volume mounted at `/data`.
+3. Use `railway.json` default start command:
+   - `python main.py worker --config config.railway.yaml --env .env`
+4. Set Railway variables:
+   - `TELEGRAM_CHANNEL`
+   - `TELETHON_API_ID`
+   - `TELETHON_API_HASH`
+   - `BUNNY_STREAM_LIBRARY_ID`
+   - `BUNNY_STREAM_API_KEY`
+   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `BUNNY_STREAM_COLLECTION_ID`
+
+Notes:
+- `config.railway.yaml` stores DB/logs/session/media under `/data` for persistence.
+- With SQLite, keep request enqueue + worker processing in the same service/volume.
+- For HTTP trigger on Railway, either:
+  - use bot DM trigger (recommended with single worker service), or
+  - move to shared external DB before splitting API and worker services.
 
 ### Render note
 Render free web services are HTTP-only and can sleep, so they are not suitable for always-on worker processing.
@@ -208,3 +230,6 @@ Use a Render paid worker/background service if deploying on Render.
 
 - HTTP enqueue returns 401
   - Verify `X-Admin-Token` matches `ADMIN_TOKEN`.
+
+- Startup validation missing Mongo URI
+  - Set `MEDIA_PIPELINE_MONGO_URI` (or `MONGODB_URI`) in your `.env`.

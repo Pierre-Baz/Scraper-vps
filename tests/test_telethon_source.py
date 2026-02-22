@@ -80,7 +80,7 @@ class _DownloadClient:
 
 
 def _build_source(tmp_path: Path, *, min_free_bytes: int = 0) -> tuple[TelethonSource, PipelineDB]:
-    db = PipelineDB(tmp_path / "test.db")
+    db = PipelineDB("mongomock://localhost", f"test_{tmp_path.name}_telethon")
     db.init_schema()
     logger = logging.getLogger("telethon_source_test")
     logger.handlers.clear()

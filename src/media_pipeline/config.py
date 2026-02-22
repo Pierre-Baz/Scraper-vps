@@ -87,7 +87,8 @@ class LoggingConfig:
 
 @dataclass(slots=True)
 class DatabaseConfig:
-    path: Path
+    mongo_uri: str | None
+    name: str
 
 
 @dataclass(slots=True)
@@ -193,7 +194,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "file": "pipeline.log",
     },
     "database": {
-        "path": "pipeline.db",
+        "name": "media_pipeline",
     },
     "cdn": {
         "adapter": "bunny_stream",
@@ -272,7 +273,20 @@ def load_app_config(
     )
 
     database_data = merged.get("database", {})
-    database = DatabaseConfig(path=(project_root / str(database_data.get("path", "pipeline.db"))).resolve())
+    mongo_uri_raw = (
+        getenv("MEDIA_PIPELINE_MONGO_URI")
+        or getenv("MONGODB_URI")
+        or database_data.get("mongo_uri")
+        or ""
+    )
+    mongo_uri = str(mongo_uri_raw).strip() or None
+    database_name = str(getenv("MEDIA_PIPELINE_MONGO_DB", database_data.get("name", "media_pipeline"))).strip()
+    if not database_name:
+        raise ValueError("database.name (or MEDIA_PIPELINE_MONGO_DB) is required")
+    database = DatabaseConfig(
+        mongo_uri=mongo_uri,
+        name=database_name,
+    )
 
     telegram_data = merged["telegram"]
     mode = str(getenv("TELEGRAM_MODE", telegram_data.get("mode", "bot"))).lower().strip()
@@ -446,6 +460,8 @@ def load_app_config(
 
 def runtime_missing_env_vars(cfg: AppConfig) -> list[str]:
     missing: list[str] = []
+    if not cfg.database.mongo_uri:
+        missing.append("MEDIA_PIPELINE_MONGO_URI or MONGODB_URI")
     if cfg.telegram.mode == "user":
         if not cfg.telegram_secrets.api_id:
             missing.append("TELETHON_API_ID")
@@ -465,5 +481,4 @@ def runtime_missing_env_vars(cfg: AppConfig) -> list[str]:
 def ensure_directories(cfg: AppConfig) -> None:
     for folder in [cfg.paths.incoming, cfg.paths.processing, cfg.paths.ready, cfg.paths.failed]:
         folder.mkdir(parents=True, exist_ok=True)
-    cfg.database.path.parent.mkdir(parents=True, exist_ok=True)
     cfg.logging.file.parent.mkdir(parents=True, exist_ok=True)

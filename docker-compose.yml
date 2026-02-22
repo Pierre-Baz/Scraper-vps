@@ -1,6 +1,14 @@
 version: "3.9"
 
 services:
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
   worker:
     build: .
     command: ["python", "main.py", "worker", "--config", "config.yaml", "--env", ".env"]
@@ -8,8 +16,12 @@ services:
       - .env
     environment:
       PYTHONPATH: /app/src
+      MEDIA_PIPELINE_MONGO_URI: ${MEDIA_PIPELINE_MONGO_URI:-mongodb://mongodb:27017}
+      MEDIA_PIPELINE_MONGO_DB: ${MEDIA_PIPELINE_MONGO_DB:-media_pipeline}
     volumes:
       - ./:/app
+    depends_on:
+      - mongodb
     restart: unless-stopped
 
   api:
@@ -30,12 +42,18 @@ services:
       PYTHONPATH: /app/src
       MEDIA_PIPELINE_CONFIG: config.yaml
       MEDIA_PIPELINE_ENV: .env
+      MEDIA_PIPELINE_MONGO_URI: ${MEDIA_PIPELINE_MONGO_URI:-mongodb://mongodb:27017}
+      MEDIA_PIPELINE_MONGO_DB: ${MEDIA_PIPELINE_MONGO_DB:-media_pipeline}
     volumes:
       - ./:/app
     ports:
       - "8000:8000"
     depends_on:
       - worker
+      - mongodb
     restart: unless-stopped
     profiles:
       - api
+
+volumes:
+  mongo-data:

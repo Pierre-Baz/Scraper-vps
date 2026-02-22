@@ -35,7 +35,9 @@ def create_app(config_path: str = "config.yaml", env_path: str = ".env") -> Fast
             + ", ".join(missing)
         )
 
-    db = PipelineDB(cfg.database.path)
+    if not cfg.database.mongo_uri:
+        raise ValueError("MEDIA_PIPELINE_MONGO_URI or MONGODB_URI is required")
+    db = PipelineDB(cfg.database.mongo_uri, cfg.database.name)
     db.init_schema()
 
     admin_token = (os.getenv("ADMIN_TOKEN", "") or "").strip()

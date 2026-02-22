@@ -24,7 +24,7 @@ def _media(message_id: int) -> TelegramMedia:
 
 
 def test_insert_is_deduped_by_message_id(tmp_path: Path) -> None:
-    db = PipelineDB(tmp_path / "test.db")
+    db = PipelineDB("mongomock://localhost", f"test_{tmp_path.name}_dedupe")
     db.init_schema()
     try:
         job_1, created_1 = db.insert_media_job(_media(100))
@@ -37,7 +37,7 @@ def test_insert_is_deduped_by_message_id(tmp_path: Path) -> None:
 
 
 def test_schedule_retry_moves_to_failed_after_limit(tmp_path: Path) -> None:
-    db = PipelineDB(tmp_path / "test.db")
+    db = PipelineDB("mongomock://localhost", f"test_{tmp_path.name}_retry")
     db.init_schema()
     try:
         job_id, _ = db.insert_media_job(_media(200))
@@ -66,7 +66,7 @@ def test_schedule_retry_moves_to_failed_after_limit(tmp_path: Path) -> None:
 
 
 def test_request_lifecycle(tmp_path: Path) -> None:
-    db = PipelineDB(tmp_path / "test.db")
+    db = PipelineDB("mongomock://localhost", f"test_{tmp_path.name}_request")
     db.init_schema()
     try:
         request_id = db.insert_request(

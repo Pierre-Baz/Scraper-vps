@@ -4,7 +4,9 @@ legal:
   permission_acknowledged: true
 
 database:
-  path: pipeline.db
+  # MongoDB connection URI must come from env:
+  # MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI).
+  name: media_pipeline
 
 telegram:
   mode: user # bot | user

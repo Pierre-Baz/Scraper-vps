@@ -4,7 +4,8 @@ legal:
   permission_acknowledged: true
 
 database:
-  path: runtime/pipeline.db
+  # Set MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI) in Render env vars.
+  name: media_pipeline
 
 telegram:
   mode: bot # bot | user

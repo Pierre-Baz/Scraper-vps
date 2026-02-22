@@ -29,12 +29,14 @@ Install dependencies:
   .\venv\Scripts\python.exe -m pip install -r requirements.txt
 
 Required .env values for worker:
+  MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI)
   TELETHON_API_ID
   TELETHON_API_HASH
   BUNNY_STREAM_LIBRARY_ID
   BUNNY_STREAM_API_KEY
 
 Optional .env values:
+  MEDIA_PIPELINE_MONGO_DB (default: media_pipeline)
   TELEGRAM_BOT_TOKEN   (needed for bot DM trigger)
   ADMIN_TOKEN          (needed for HTTP /enqueue API)
   TELETHON_SESSION
@@ -46,7 +48,7 @@ Important config.yaml values:
   telegram.allowed_channels: [ ... ]
   telegram.bot.allowed_user_ids: [ ... ]
   telegram.download_min_free_bytes: 0 (set > 0 to fail fast on low disk)
-  database.path: pipeline.db
+  database.name: media_pipeline
   logging.file: pipeline.log
 
 
@@ -94,6 +96,9 @@ Supported formats:
   channel=-1001854785121 msg_id=44
   msg_id=44
   channel=-1001854785121 msg_id=44 title=My Nice Video
+  -s sync
+  -s sync <token>
+  -s sync "<token>"
 
 Forwarding a channel post to the bot is also supported.
 
@@ -116,6 +121,8 @@ Bot (rejected):
   Unauthorized. Your user_id=... is not allowlisted.
   Refused: channel ... is not in telegram.allowed_channels.
   Usage: ... (if parsing fails)
+  Sync skipped: ADMIN_SYNC_URL or token is not configured.
+  Sync failed: <error>
 
 HTTP /enqueue success JSON:
   {
@@ -169,7 +176,28 @@ Stop:
   docker compose down
 
 
-7) Quick checks
+7) Railway deployment (worker)
+------------------------------
+Files used:
+  railway.json
+  config.railway.yaml
+
+Railway start command:
+  python main.py worker --config config.railway.yaml --env .env
+
+Required Railway variables:
+  TELEGRAM_CHANNEL
+  TELETHON_API_ID
+  TELETHON_API_HASH
+  BUNNY_STREAM_LIBRARY_ID
+  BUNNY_STREAM_API_KEY
+
+Strongly recommended on Railway:
+  - Attach persistent volume at /data
+  - Keep sqlite + worker in the same service
+
+
+8) Quick checks
 ---------------
 Run tests:
   .\venv\Scripts\python.exe -B -m pytest -q
@@ -178,7 +206,7 @@ Basic syntax check:
   .\venv\Scripts\python.exe -m py_compile src\media_pipeline\cli.py src\media_pipeline\worker.py src\media_pipeline\api_server.py
 
 
-8) Troubleshooting
+9) Troubleshooting
 ------------------
 Cannot resolve channel / Cannot find any entity:
   - Ensure Telethon account joined that channel
@@ -194,4 +222,5 @@ Unauthorized bot DM:
 Worker not processing:
   - Check pipeline.log
   - Run status command
+  - Verify MEDIA_PIPELINE_MONGO_URI (or MONGODB_URI)
   - Verify TELETHON_API_ID / TELETHON_API_HASH / Bunny env vars

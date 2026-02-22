@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from media_pipeline.utils import is_sync_command, is_video_candidate, parse_title_command, sanitize_filename, safe_join
+from media_pipeline.utils import (
+    is_sync_command,
+    is_video_candidate,
+    parse_sync_command_token,
+    parse_title_command,
+    sanitize_filename,
+    safe_join,
+)
 
 
 def test_sanitize_filename_removes_path_and_bad_chars() -> None:
@@ -40,3 +47,13 @@ def test_is_sync_command() -> None:
     assert is_sync_command("-S SYNC") is True
     assert is_sync_command("-s sync now") is False
     assert is_sync_command("sync") is False
+
+
+def test_parse_sync_command_token() -> None:
+    assert parse_sync_command_token("-s sync") == ""
+    assert parse_sync_command_token(" -s   sync   ") == ""
+    assert parse_sync_command_token('-s sync "abc123"') == "abc123"
+    assert parse_sync_command_token("-s sync 'abc123'") == "abc123"
+    assert parse_sync_command_token("-s sync abc123") == "abc123"
+    assert parse_sync_command_token("-s sync now please") is None
+    assert parse_sync_command_token("sync") is None

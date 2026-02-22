@@ -7,6 +7,7 @@ from typing import Any
 
 import requests
 
+from .admin_sync import AdminSyncClient
 from .config import AppConfig
 from .db import PipelineDB
 from .logging_utils import kv_event
@@ -22,6 +23,7 @@ from .trigger_parser import (
     parse_trigger_text,
 )
 from .types import JobStatus
+from .utils import parse_sync_command_token
 
 
 class WorkerService:
@@ -45,6 +47,7 @@ class WorkerService:
         self._allowed_user_ids = set(cfg.telegram.bot.allowed_user_ids)
         self._bot_session = requests.Session() if self._bot_enabled else None
         self._bot_base_api = f"https://api.telegram.org/bot{self._bot_token}" if self._bot_enabled else ""
+        self._admin_sync = AdminSyncClient(logger)
 
     async def run_forever(self) -> None:
         tasks = [
@@ -82,6 +85,7 @@ class WorkerService:
             await asyncio.gather(*tasks, return_exceptions=True)
             if self._bot_session is not None:
                 await asyncio.to_thread(self._bot_session.close)
+            await asyncio.to_thread(self._admin_sync.close)
 
     async def _request_dispatch_loop(self) -> None:
         interval_seconds = self._cfg.workers.request_poll_interval_seconds
@@ -215,6 +219,14 @@ class WorkerService:
             return
 
         text = self._extract_message_text(message)
+        if await self._handle_sync_command(
+            user_id=user_id,
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+        ):
+            return
+
         try:
             parsed = self._parse_trigger_from_message(message, text)
         except TriggerParseError:
@@ -284,6 +296,75 @@ class WorkerService:
             ),
             reply_to_message_id=message_id,
         )
+
+    async def _handle_sync_command(
+        self,
+        *,
+        user_id: int,
+        chat_id: int,
+        message_id: int,
+        text: str | None,
+    ) -> bool:
+        token_or_empty = parse_sync_command_token(text)
+        if token_or_empty is None:
+            return False
+
+        dedupe_key = f"trigger_bot_last_sync_message_id:{chat_id}"
+        last_handled = int(self._db.get_state(dedupe_key, "0") or 0)
+        if message_id <= last_handled:
+            return True
+
+        token_override = token_or_empty or None
+        try:
+            triggered = await asyncio.to_thread(
+                self._admin_sync.trigger,
+                source="trigger-bot",
+                message_id=message_id,
+                token_override=token_override,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._logger.exception(
+                kv_event(
+                    "admin_sync_error",
+                    source="trigger-bot",
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    error=str(exc),
+                )
+            )
+            await self._send_bot_message(
+                chat_id=chat_id,
+                text=f"Sync failed: {type(exc).__name__}: {str(exc)}",
+                reply_to_message_id=message_id,
+            )
+            return True
+
+        if triggered:
+            self._db.set_state(dedupe_key, str(message_id))
+            self._logger.info(
+                kv_event(
+                    "admin_sync_triggered",
+                    source="trigger-bot",
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    token_override=bool(token_override),
+                )
+            )
+            await self._send_bot_message(
+                chat_id=chat_id,
+                text="Sync triggered.",
+                reply_to_message_id=message_id,
+            )
+            return True
+
+        await self._send_bot_message(
+            chat_id=chat_id,
+            text="Sync skipped: ADMIN_SYNC_URL or token is not configured.",
+            reply_to_message_id=message_id,
+        )
+        return True
 
     def _parse_trigger_from_message(self, message: dict[str, Any], text: str | None) -> ParsedTrigger:
         forward_chat = message.get("forward_from_chat") or {}

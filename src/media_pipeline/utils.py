@@ -9,6 +9,10 @@ _INVALID_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 _MULTI_UNDERSCORE = re.compile(r"_+")
 _TITLE_COMMAND = re.compile(r"^\s*-t(?:\s+(.+))?$", flags=re.IGNORECASE)
 _SYNC_COMMAND = re.compile(r"^\s*-s\s+sync\s*$", flags=re.IGNORECASE)
+_SYNC_COMMAND_WITH_TOKEN = re.compile(
+    r"^\s*-s\s+sync(?:\s+(?P<token>\"[^\"]*\"|'[^']*'|\S+))?\s*$",
+    flags=re.IGNORECASE,
+)
 
 
 def utc_now_iso() -> str:
@@ -114,6 +118,25 @@ def parse_title_command(text: str | None) -> str | None:
         return None
     title = (match.group(1) or "").strip()
     return title or None
+
+
+def parse_sync_command_token(text: str | None) -> str | None:
+    if not text:
+        return None
+    match = _SYNC_COMMAND_WITH_TOKEN.match(text.strip())
+    if not match:
+        return None
+
+    raw_token = match.group("token")
+    if raw_token is None:
+        return ""
+
+    token = raw_token.strip()
+    if len(token) >= 2 and (
+        (token[0] == '"' and token[-1] == '"') or (token[0] == "'" and token[-1] == "'")
+    ):
+        token = token[1:-1].strip()
+    return token
 
 
 def is_sync_command(text: str | None) -> bool:
