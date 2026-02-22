@@ -12,7 +12,6 @@ telegram:
   channel: "-1001234567890"
   allowed_channels:
     - "-1001234567890"
-    - "-1001854785121"
   include_documents: true
   # Fail fast when Railway volume is low on free bytes.
   download_min_free_bytes: 1073741824 # 1 GiB
