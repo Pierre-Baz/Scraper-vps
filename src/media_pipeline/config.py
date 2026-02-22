@@ -272,7 +272,9 @@ def load_app_config(
     )
 
     database_data = merged.get("database", {})
-    database_path_raw = str(getenv("MEDIA_PIPELINE_DB_PATH", database_data.get("path", "pipeline.db"))).strip()
+    database_path_env_raw = getenv("MEDIA_PIPELINE_DB_PATH")
+    database_path_env = str(database_path_env_raw).strip() if database_path_env_raw is not None else ""
+    database_path_raw = database_path_env or str(database_data.get("path", "pipeline.db")).strip()
     if not database_path_raw:
         raise ValueError("database.path (or MEDIA_PIPELINE_DB_PATH) is required")
     database_path = Path(database_path_raw).expanduser()

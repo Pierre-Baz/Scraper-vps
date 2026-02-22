@@ -14,3 +14,4 @@ runtime
 pipeline.db
 pipeline.log
 *.session
+.env

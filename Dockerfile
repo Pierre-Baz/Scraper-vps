@@ -17,4 +17,4 @@ RUN pip install --upgrade pip \
 
 COPY . .
 
-CMD ["python", "main.py", "--config", "config.yaml", "--env", ".env", "worker"]
+CMD ["sh", "-c", "python main.py --config \"${PIPELINE_CONFIG_PATH:-config.railway.yaml}\" --env \"${PIPELINE_ENV_PATH:-.env}\" worker"]
