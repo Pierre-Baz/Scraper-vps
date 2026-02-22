@@ -36,6 +36,7 @@ Required .env values for worker:
 
 Optional .env values:
   MEDIA_PIPELINE_DB_PATH (overrides database.path)
+  TELEGRAM_DOWNLOAD_MIN_FREE_BYTES (overrides telegram.download_min_free_bytes)
   TELEGRAM_BOT_TOKEN   (needed for bot DM trigger)
   ADMIN_TOKEN          (needed for HTTP /enqueue API)
   TELETHON_SESSION
@@ -230,4 +231,5 @@ Worker not processing:
   - Check pipeline.log
   - Run status command
   - Verify database.path (or MEDIA_PIPELINE_DB_PATH) is writable
+  - Lower telegram.download_min_free_bytes or set TELEGRAM_DOWNLOAD_MIN_FREE_BYTES=0 when volumes are small
   - Verify TELETHON_API_ID / TELETHON_API_HASH / Bunny env vars

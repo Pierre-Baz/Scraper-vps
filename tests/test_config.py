@@ -106,3 +106,37 @@ def test_telethon_session_string_loaded_from_env(tmp_path: Path, monkeypatch) ->
     )
 
     assert cfg.telegram_secrets.session_string == "abc123"
+
+
+def test_telegram_download_min_free_bytes_env_override(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_DOWNLOAD_MIN_FREE_BYTES", "0")
+
+    config_path = tmp_path / "config.railway.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "legal:",
+                "  require_explicit_permission: true",
+                "  permission_acknowledged: true",
+                "database:",
+                "  path: /data/pipeline.db",
+                "telegram:",
+                "  mode: user",
+                "  channel: \"-1001854785121\"",
+                "  allowed_channels:",
+                "    - \"-1001854785121\"",
+                "  download_min_free_bytes: 1073741824",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_app_config(
+        config_path=config_path,
+        env_path=tmp_path / ".env",
+        enforce_legal_gate=False,
+        require_runtime_secrets=False,
+    )
+
+    assert cfg.telegram.download_min_free_bytes == 0

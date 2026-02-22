@@ -55,6 +55,7 @@ Required for worker runtime:
 Optional:
 - `TELEGRAM_BOT_TOKEN` (required if using bot DM trigger)
 - `MEDIA_PIPELINE_DB_PATH` (override local state file path)
+- `TELEGRAM_DOWNLOAD_MIN_FREE_BYTES` (override telegram.download_min_free_bytes)
 - `ADMIN_TOKEN` (required if using HTTP `/enqueue`)
 - `TELETHON_SESSION` (override session path/name)
 - `TELETHON_SESSION_STRING` (portable authorized Telethon StringSession)
@@ -235,6 +236,9 @@ Use a Render paid worker/background service if deploying on Render.
 - Telethon session unauthorized
   - Authorize the Telethon session first (`python main.py auth`) or provide valid `TELETHON_SESSION` / `TELETHON_SESSION_STRING`.
   - Ensure `TELETHON_API_ID`/`TELETHON_API_HASH` are correct.
+
+- Insufficient free disk space for Telegram download
+  - Lower `telegram.download_min_free_bytes` in config, or set `TELEGRAM_DOWNLOAD_MIN_FREE_BYTES=0` in env.
 
 - Bot trigger rejected
   - Add your Telegram numeric user id to `telegram.bot.allowed_user_ids`.

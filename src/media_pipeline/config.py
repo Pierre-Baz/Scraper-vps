@@ -321,12 +321,16 @@ def load_app_config(
             allowed_user_ids.append(int(raw))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid telegram.bot.allowed_user_ids value: {raw}") from exc
+    download_min_free_bytes_raw = getenv("TELEGRAM_DOWNLOAD_MIN_FREE_BYTES")
+    if download_min_free_bytes_raw is None:
+        download_min_free_bytes_raw = telegram_data.get("download_min_free_bytes", 0)
+    download_min_free_bytes = max(0, int(download_min_free_bytes_raw or 0))
     telegram = TelegramConfig(
         mode=mode,
         channel=channel,
         allowed_channels=allowed_channels,
         include_documents=bool(telegram_data.get("include_documents", True)),
-        download_min_free_bytes=max(0, int(telegram_data.get("download_min_free_bytes", 0) or 0)),
+        download_min_free_bytes=download_min_free_bytes,
         polling_interval_seconds=_as_positive_int(
             telegram_data.get("polling_interval_seconds", 10), "telegram.polling_interval_seconds"
         ),
