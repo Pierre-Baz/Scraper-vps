@@ -9,7 +9,7 @@ database:
 telegram:
   mode: user # bot | user
   # Set TELEGRAM_CHANNEL in Railway service variables. This file value is fallback only.
-  channel: "-1003831205768"
+  channel: "-1001854785121"
   allowed_channels:
     - "-1003831205768"
     - "-1001854785121"
