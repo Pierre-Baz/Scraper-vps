@@ -10,9 +10,8 @@ telegram:
   mode: user # bot | user
   # Set TELEGRAM_CHANNEL in Railway service variables. This file value is fallback only.
   channel: "-1001854785121"
-  allowed_channels:
-    - "-1003831205768"
-    - "-1001854785121"
+  # Keep this empty to allow requests from any channel.
+  allowed_channels: []
   include_documents: true
   # Disable low-disk guard on small Railway volumes.
   download_min_free_bytes: 0
