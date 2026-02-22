@@ -9,9 +9,10 @@ database:
 telegram:
   mode: user # bot | user
   # Set TELEGRAM_CHANNEL in Railway service variables. This file value is fallback only.
-  channel: "-1001234567890"
+  channel: "-1003831205768"
   allowed_channels:
-    - "-1001234567890"
+    - "-1003831205768"
+    - "-1001854785121"
   include_documents: true
   # Fail fast when Railway volume is low on free bytes.
   download_min_free_bytes: 1073741824 # 1 GiB
