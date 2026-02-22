@@ -228,6 +228,13 @@ def _as_positive_int(value: Any, field_name: str) -> int:
     return int_value
 
 
+def _is_absolute_path_like(path_raw: str) -> bool:
+    # Treat POSIX-style absolute paths as absolute even on Windows hosts.
+    if path_raw.startswith("/"):
+        return True
+    return Path(path_raw).expanduser().is_absolute()
+
+
 def load_app_config(
     config_path: Path,
     env_path: Path | None = None,
@@ -272,9 +279,16 @@ def load_app_config(
     )
 
     database_data = merged.get("database", {})
+    database_path_cfg = str(database_data.get("path", "pipeline.db")).strip()
     database_path_env_raw = getenv("MEDIA_PIPELINE_DB_PATH")
     database_path_env = str(database_path_env_raw).strip() if database_path_env_raw is not None else ""
-    database_path_raw = database_path_env or str(database_data.get("path", "pipeline.db")).strip()
+    database_path_raw = database_path_cfg
+    if database_path_env:
+        # Ignore relative env overrides when config path is absolute (e.g. Railway /data mount).
+        if _is_absolute_path_like(database_path_cfg) and not _is_absolute_path_like(database_path_env):
+            database_path_raw = database_path_cfg
+        else:
+            database_path_raw = database_path_env
     if not database_path_raw:
         raise ValueError("database.path (or MEDIA_PIPELINE_DB_PATH) is required")
     database_path = Path(database_path_raw).expanduser()
