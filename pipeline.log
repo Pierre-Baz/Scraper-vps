@@ -1,0 +1,10 @@
+2026-02-22T19:14:24 INFO media_pipeline init_complete incoming="A:\\Private-Web\\media-pipeline\\incoming" processing="A:\\Private-Web\\media-pipeline\\processing" ready="A:\\Private-Web\\media-pipeline\\ready" failed="A:\\Private-Web\\media-pipeline\\failed"
+2026-02-22T19:18:28 INFO media_pipeline recovery to_new=0 to_ready=0
+2026-02-22T19:18:28 INFO media_pipeline worker_started db_path="A:\\Private-Web\\media-pipeline\\pipeline.db" requests_poll_seconds=2 completion_notify_seconds=5 bot_enabled=true
+2026-02-22T19:18:28 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=1 FAILED=0
+2026-02-22T19:18:29 INFO media_pipeline trigger_queued request_id=2 user_id=7163922099 channel="-1001854785121" message_id=2659
+2026-02-22T19:18:32 ERROR media_pipeline request_failed request_id=2 channel="-1001854785121" message_id=2659 error="RuntimeError: Telethon session is not authorized. Create an authorized session first or set TELETHON_SESSION to an existing authorized session file path."
+2026-02-22T19:18:46 INFO media_pipeline trigger_queued request_id=3 user_id=7163922099 channel="-1001854785121" message_id=2659
+2026-02-22T19:18:47 ERROR media_pipeline request_failed request_id=3 channel="-1001854785121" message_id=2659 error="RuntimeError: Telethon session is not authorized. Create an authorized session first or set TELETHON_SESSION to an existing authorized session file path."
+2026-02-22T19:23:28 INFO media_pipeline health NEW=0 DOWNLOADED=0 PROCESSING=0 READY=0 UPLOADING=0 UPLOADED=1 FAILED=0
+2026-02-22T19:24:29 INFO media_pipeline worker_stopped reason=keyboard_interrupt
