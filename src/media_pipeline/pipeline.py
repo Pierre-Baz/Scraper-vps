@@ -13,7 +13,7 @@ from .logging_utils import kv_event
 from .processing import MediaProcessor
 from .telegram.base import TelegramSource
 from .types import JobStatus
-from .utils import build_remote_key, sanitize_filename
+from .utils import build_remote_key, normalize_bunny_title_metadata, sanitize_filename
 
 
 class PipelineRunner:
@@ -283,8 +283,23 @@ class PipelineRunner:
         return playlist_url, playlist_key
 
     def _build_upload_metadata(self, job: dict[str, Any]) -> dict[str, Any]:
+        raw_title = (
+            job.get("title")
+            or job.get("original_filename")
+            or f"message_{job.get('telegram_message_id')}"
+        )
+        normalized_title, normalization_source = normalize_bunny_title_metadata(raw_title)
+        if normalized_title != raw_title:
+            self._logger.info(
+                kv_event(
+                    "normalized_title_metadata",
+                    job_id=job.get("id"),
+                    telegram_message_id=job.get("telegram_message_id"),
+                    source=normalization_source,
+                )
+            )
         return {
-            "title": job.get("title") or job.get("original_filename") or f"message_{job.get('telegram_message_id')}",
+            "title": normalized_title,
             "telegram_message_id": job.get("telegram_message_id"),
             "telegram_file_id": job.get("telegram_file_id"),
             "sha256": job.get("sha256"),

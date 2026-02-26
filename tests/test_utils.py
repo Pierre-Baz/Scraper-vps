@@ -7,6 +7,8 @@ import pytest
 from media_pipeline.utils import (
     is_sync_command,
     is_video_candidate,
+    normalize_bunny_title_metadata,
+    normalize_legacy_bunny_title_metadata,
     parse_sync_command_token,
     parse_title_command,
     sanitize_filename,
@@ -57,3 +59,53 @@ def test_parse_sync_command_token() -> None:
     assert parse_sync_command_token("-s sync abc123") == "abc123"
     assert parse_sync_command_token("-s sync now please") is None
     assert parse_sync_command_token("sync") is None
+
+
+def test_normalize_legacy_bunny_title_metadata_converts_legacy_boolean_fields() -> None:
+    legacy = "A title,Some description,alice,anal;solo,anal;solo,true,false"
+    normalized, changed = normalize_legacy_bunny_title_metadata(legacy)
+    assert changed is True
+    assert normalized == "A title,Some description,alice,anal;solo,anal;solo"
+
+
+def test_normalize_legacy_bunny_title_metadata_keeps_non_legacy_rows() -> None:
+    modern = "A title,Some description,alice,anal;solo,anal;solo"
+    normalized_modern, changed_modern = normalize_legacy_bunny_title_metadata(modern)
+    assert changed_modern is False
+    assert normalized_modern == modern
+
+    plain_title = "Just a normal title with no csv metadata"
+    normalized_plain, changed_plain = normalize_legacy_bunny_title_metadata(plain_title)
+    assert changed_plain is False
+    assert normalized_plain == plain_title
+
+
+def test_normalize_bunny_title_metadata_detects_csv5_passthrough() -> None:
+    modern = "A title,Some description,alice,anal;solo,anal;solo"
+    normalized, source = normalize_bunny_title_metadata(modern)
+    assert source == "csv5"
+    assert normalized == modern
+
+
+def test_normalize_bunny_title_metadata_converts_legacy_csv7() -> None:
+    legacy = "A title,Some description,alice,anal;solo,anal;solo,true,false"
+    normalized, source = normalize_bunny_title_metadata(legacy)
+    assert source == "csv7_legacy"
+    assert normalized == "A title,Some description,alice,anal;solo,anal;solo"
+
+
+def test_normalize_bunny_title_metadata_converts_kv_to_csv5() -> None:
+    kv = (
+        'title="A Nice Video" description="Short desc" creatorSlug=alice '
+        'categories="Sports,Live Music" categorySlugs=sports,music'
+    )
+    normalized, source = normalize_bunny_title_metadata(kv)
+    assert source == "kv"
+    assert normalized == "A Nice Video,Short desc,alice,Sports;Live Music,sports;music"
+
+
+def test_normalize_bunny_title_metadata_keeps_plain_title() -> None:
+    plain = "Just a normal title with no csv metadata"
+    normalized, source = normalize_bunny_title_metadata(plain)
+    assert source == "plain"
+    assert normalized == plain

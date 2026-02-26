@@ -124,6 +124,13 @@ Bot (on accepted request):
 Bot (after upload):
   Uploaded [OK] cdn_key=... playback_url=...
 
+Metadata note:
+  If you send legacy Bunny title metadata with trailing booleans:
+    title,description,creatorSlug,categories,categorySlugs,isTrending,isFeatured
+  the worker now rewrites it to:
+    title,description,creatorSlug,categories,categorySlugs
+  so it matches the latest streaming-backend sync parser contract.
+
 Bot (rejected):
   Unauthorized. Your user_id=... is not allowlisted.
   Refused: channel ... is not in telegram.allowed_channels.

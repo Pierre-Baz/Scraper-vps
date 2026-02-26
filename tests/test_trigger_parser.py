@@ -55,6 +55,17 @@ def test_parse_title_on_separate_line() -> None:
     assert parsed == ParsedTrigger(channel_identifier="-1001854785121", message_id=44, title="My Nice Video")
 
 
+def test_parse_csv_title_on_separate_line() -> None:
+    parsed = parse_trigger_text(
+        "https://t.me/c/1854785121/44\ntitle=My Nice Video,Short description,creator,sports,music"
+    )
+    assert parsed == ParsedTrigger(
+        channel_identifier="-1001854785121",
+        message_id=44,
+        title="My Nice Video,Short description,creator,sports,music",
+    )
+
+
 def test_parse_forwarded_trigger() -> None:
     parsed = parse_forwarded_trigger(
         forward_chat_id=-1001854785121,

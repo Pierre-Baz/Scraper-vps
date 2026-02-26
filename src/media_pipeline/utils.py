@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import csv
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +15,11 @@ _SYNC_COMMAND_WITH_TOKEN = re.compile(
     r"^\s*-s\s+sync(?:\s+(?P<token>\"[^\"]*\"|'[^']*'|\S+))?\s*$",
     flags=re.IGNORECASE,
 )
+_KV_METADATA_PAIR = re.compile(
+    r"(?P<key>[A-Za-z][A-Za-z0-9_]*)=(?P<value>\"(?:\\.|[^\"])*\"|[^\s]+)"
+)
+_LEGACY_BOOL_VALUES = {"true", "false", "1", "0", "yes", "no", "y", "n"}
+_KV_METADATA_KEYS = {"title", "description", "creatorslug", "categories", "categoryslugs"}
 
 
 def utc_now_iso() -> str:
@@ -120,6 +127,31 @@ def parse_title_command(text: str | None) -> str | None:
     return title or None
 
 
+def normalize_bunny_title_metadata(title: str | None) -> tuple[str | None, str]:
+    if title is None:
+        return None, "none"
+
+    original = str(title)
+    raw = original.strip()
+    if not raw:
+        return original, "empty"
+
+    csv_normalized, csv_source = _normalize_csv_metadata(raw)
+    if csv_normalized is not None and csv_source is not None:
+        return csv_normalized, csv_source
+
+    kv_normalized = _normalize_kv_metadata(raw)
+    if kv_normalized is not None:
+        return kv_normalized, "kv"
+
+    return original, "plain"
+
+
+def normalize_legacy_bunny_title_metadata(title: str | None) -> tuple[str | None, bool]:
+    normalized, source = normalize_bunny_title_metadata(title)
+    return normalized, source == "csv7_legacy"
+
+
 def parse_sync_command_token(text: str | None) -> str | None:
     if not text:
         return None
@@ -143,3 +175,83 @@ def is_sync_command(text: str | None) -> bool:
     if not text:
         return False
     return _SYNC_COMMAND.match(text.strip()) is not None
+
+
+def _normalize_csv_metadata(raw: str) -> tuple[str | None, str | None]:
+    try:
+        parsed_rows = list(csv.reader(io.StringIO(raw)))
+    except csv.Error:
+        return None, None
+
+    if len(parsed_rows) != 1:
+        return None, None
+
+    row = [str(cell).strip() for cell in parsed_rows[0]]
+    if len(row) == 5:
+        return _csv_row(row), "csv5"
+    if len(row) != 7:
+        return None, None
+
+    trailing = [part.strip().lower() for part in row[-2:]]
+    if not all(value in _LEGACY_BOOL_VALUES for value in trailing):
+        return None, None
+    return _csv_row(row[:5]), "csv7_legacy"
+
+
+def _normalize_kv_metadata(raw: str) -> str | None:
+    pairs = _parse_kv_pairs(raw)
+    if not pairs:
+        return None
+    if not _KV_METADATA_KEYS.intersection(set(pairs.keys())):
+        return None
+
+    title = pairs.get("title", "")
+    creator_slug = pairs.get("creatorslug", "")
+    if not title or not creator_slug:
+        return None
+
+    description = pairs.get("description", "")
+    categories = _parse_metadata_list(pairs.get("categories", ""))
+    category_slugs = _parse_metadata_list(pairs.get("categoryslugs", ""))
+    if not category_slugs and categories:
+        category_slugs = categories
+
+    return _csv_row(
+        [
+            title,
+            description,
+            creator_slug,
+            ";".join(categories),
+            ";".join(category_slugs),
+        ]
+    )
+
+
+def _parse_kv_pairs(raw: str) -> dict[str, str]:
+    pairs: dict[str, str] = {}
+    for match in _KV_METADATA_PAIR.finditer(raw):
+        key = match.group("key").strip().lower()
+        value = _decode_kv_value(match.group("value"))
+        if not key:
+            continue
+        pairs[key] = value
+    return pairs
+
+
+def _decode_kv_value(value: str) -> str:
+    token = str(value or "").strip()
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        inner = token[1:-1]
+        return inner.replace('\\"', '"').replace("\\\\", "\\").strip()
+    return token.strip()
+
+
+def _parse_metadata_list(value: str) -> list[str]:
+    return [item.strip() for item in re.split(r"[,;|]", value) if item.strip()]
+
+
+def _csv_row(values: list[str]) -> str:
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="")
+    writer.writerow([str(value).strip() for value in values])
+    return output.getvalue()

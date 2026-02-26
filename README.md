@@ -122,6 +122,7 @@ Accepted message formats:
 - `-s sync <token>` or `-s sync "<token>"` (same trigger, token override from message)
 - Optional title:
   - `title=My Nice Video`
+  - `title=My Nice Video,Short description,creator-slug,Sports;Music,sports;music`
   - `channel=-1001854785121 msg_id=44 title=My Nice Video`
 
 Forwarded channel messages to the bot are also supported.
@@ -131,6 +132,16 @@ Bot responses:
   - `Queued ✅ job_id=..., channel=..., message_id=..., title=...`
 - Completion notice (when available):
   - `Uploaded ✅ cdn_key=... playback_url=...`
+
+Title metadata compatibility:
+- Recommended canonical format (CSV 5-part):
+  - `title,description,creatorSlug,categories,categorySlugs`
+- Old 7-part metadata titles are accepted:
+  - `title,description,creatorSlug,categories,categorySlugs,isTrending,isFeatured`
+- Legacy key-value metadata is accepted:
+  - `title="..." description="..." creatorSlug=... categories=... categorySlugs=...`
+- The worker auto-normalizes legacy metadata to the backend 5-part format:
+  - `title,description,creatorSlug,categories,categorySlugs`
 
 ## Trigger via HTTP endpoint (optional)
 Run API server:
@@ -223,6 +234,13 @@ Notes:
 ### Render note
 Render free web services are HTTP-only and can sleep, so they are not suitable for always-on worker processing.
 Use a Render paid worker/background service if deploying on Render.
+
+## Recovery runbook (existing uploads)
+After deploying parser compatibility updates, run one backend sync to re-parse historical Bunny title metadata:
+
+1. Deploy `streaming-backend` with KV+CSV title parsing enabled.
+2. Trigger `POST /api/admin/sync-bunny` with your `x-admin-token`.
+3. Verify metadata fields (`title`, `description`, `creatorSlug`, `categories`, `categorySlugs`) were restored for old uploads.
 
 ## Troubleshooting
 - `ffmpeg not found` / `ffprobe not found`
