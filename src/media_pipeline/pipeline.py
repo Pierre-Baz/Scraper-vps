@@ -335,30 +335,55 @@ class PipelineRunner:
                 await self._move_to_failed(job)
 
     async def _move_to_failed(self, job: dict[str, Any]) -> None:
-        bundle_dir = job.get("bundle_dir")
-        if bundle_dir:
-            artifact = Path(bundle_dir)
-        else:
-            path_raw = job.get("processed_path") or job.get("local_path")
-            if not path_raw:
-                return
-            artifact = Path(path_raw)
-        if not artifact.exists():
-            return
-        safe_name = sanitize_filename(artifact.name, fallback=f"{job['id']}.bin")
-        destination = self._cfg.paths.failed / f"{job['id']}_{safe_name}"
-        await self._move_path(artifact, destination)
+        # Keep persistent volume lean: delete failed artifacts instead of archiving them.
+        deleted_files = 0
+        deleted_dirs = 0
 
-    async def _move_path(self, src: Path, dst: Path) -> None:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        final_dst = dst
-        counter = 1
-        while final_dst.exists():
-            suffix = src.suffix if src.is_file() else ""
-            stem = dst.stem
-            final_dst = dst.with_name(f"{stem}_{counter}{suffix}")
-            counter += 1
-        await asyncio.to_thread(shutil.move, str(src), str(final_dst))
+        bundle_dir_raw = job.get("bundle_dir")
+        if bundle_dir_raw:
+            bundle_dir = Path(bundle_dir_raw)
+            if bundle_dir.exists():
+                try:
+                    await asyncio.to_thread(shutil.rmtree, str(bundle_dir), True)
+                    deleted_dirs += 1
+                except Exception as exc:  # noqa: BLE001
+                    self._logger.warning(
+                        kv_event(
+                            "failed_artifact_cleanup_error",
+                            job_id=job.get("id"),
+                            artifact=str(bundle_dir),
+                            error=str(exc),
+                        )
+                    )
+
+        for key in ("processed_path", "local_path", "thumbnail_path"):
+            path_raw = job.get(key)
+            if not path_raw:
+                continue
+            artifact = Path(path_raw)
+            if not artifact.exists() or not artifact.is_file():
+                continue
+            try:
+                await asyncio.to_thread(artifact.unlink)
+                deleted_files += 1
+            except Exception as exc:  # noqa: BLE001
+                self._logger.warning(
+                    kv_event(
+                        "failed_artifact_cleanup_error",
+                        job_id=job.get("id"),
+                        artifact=str(artifact),
+                        error=str(exc),
+                    )
+                )
+
+        self._logger.info(
+            kv_event(
+                "failed_artifacts_deleted",
+                job_id=job.get("id"),
+                files=deleted_files,
+                dirs=deleted_dirs,
+            )
+        )
 
     async def _cleanup_uploaded_artifacts(self, job: dict[str, Any]) -> None:
         bundle_dir_raw = job.get("bundle_dir")

@@ -33,7 +33,7 @@ paths:
   incoming: /data/incoming
   processing: /data/processing
   ready: /data/ready
-  failed: /data/failed
+  failed: /tmp/failed
 
 processing:
   extract_metadata: true

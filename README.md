@@ -57,6 +57,12 @@ Optional:
 - `MEDIA_PIPELINE_DB_PATH` (override local state file path)
 - `TELEGRAM_DOWNLOAD_MIN_FREE_BYTES` (override telegram.download_min_free_bytes)
 - `ADMIN_TOKEN` (required if using HTTP `/enqueue`)
+- `ADMIN_SYNC_URL` (streaming backend admin sync endpoint)
+- `ADMIN_SYNC_TOKEN` (token for `x-admin-token` header when using `-s sync`)
+- `ADMIN_SYNC_TIMEOUT_SECONDS` (read timeout for sync trigger request, default `300`, minimum enforced `300`)
+- `ADMIN_SYNC_CONNECT_TIMEOUT_SECONDS` (connect timeout, default `10`)
+- `ADMIN_SYNC_RETRIES` (retry count for timeout/5xx/429 sync errors, default `2`)
+- `ADMIN_SYNC_RETRY_BACKOFF_SECONDS` (backoff base between retries, default `2`)
 - `TELETHON_SESSION` (override session path/name)
 - `TELETHON_SESSION_STRING` (portable authorized Telethon StringSession)
 - `BUNNY_STREAM_COLLECTION_ID`
@@ -225,7 +231,8 @@ Railway setup (worker):
    - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `TELETHON_SESSION_STRING`, `BUNNY_STREAM_COLLECTION_ID`
 
 Notes:
-- `config.railway.yaml` stores DB/logs/session/media under `/data` for persistence.
+- `config.railway.yaml` stores DB/logs/session and active media working folders under `/data`.
+- Failed-job artifacts are deleted on terminal failure (not persisted under `/data`).
 - With SQLite, keep request enqueue + worker processing in the same service/volume.
 - For HTTP trigger on Railway, either:
   - use bot DM trigger (recommended with single worker service), or
@@ -263,6 +270,10 @@ After deploying parser compatibility updates, run one backend sync to re-parse h
 
 - HTTP enqueue returns 401
   - Verify `X-Admin-Token` matches `ADMIN_TOKEN`.
+
+- `-s sync` returns `ReadTimeout`
+  - Increase `ADMIN_SYNC_TIMEOUT_SECONDS` (for long Bunny sync runs).
+  - Optionally raise `ADMIN_SYNC_RETRIES` to tolerate transient backend slowness.
 
 - Database path issues
   - Ensure `database.path` (or `MEDIA_PIPELINE_DB_PATH`) points to a writable file location.
