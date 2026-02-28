@@ -45,8 +45,8 @@ processing:
     max_parallel: 1
 
 workers:
-  max_concurrent_downloads: 2
-  max_concurrent_uploads: 2
+  max_concurrent_downloads: 1
+  max_concurrent_uploads: 1
   max_retries: 5
   retry_base_seconds: 5
   retry_max_seconds: 1800
