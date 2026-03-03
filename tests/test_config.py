@@ -140,3 +140,41 @@ def test_telegram_download_min_free_bytes_env_override(tmp_path: Path, monkeypat
     )
 
     assert cfg.telegram.download_min_free_bytes == 0
+
+
+def test_bunny_short_collection_env_settings_are_loaded(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BUNNY_STREAM_LIBRARY_ID", "595425")
+    monkeypatch.setenv("BUNNY_STREAM_API_KEY", "secret")
+    monkeypatch.setenv("BUNNY_STREAM_SHORT_COLLECTION_ID", "short-videos")
+    monkeypatch.setenv("SHORT_VIDEO_MAX_DURATION_SECONDS", "150")
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "legal:",
+                "  require_explicit_permission: true",
+                "  permission_acknowledged: true",
+                "database:",
+                "  path: pipeline.db",
+                "telegram:",
+                "  mode: user",
+                "  channel: \"-1001854785121\"",
+                "  allowed_channels:",
+                "    - \"-1001854785121\"",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_app_config(
+        config_path=config_path,
+        env_path=tmp_path / ".env",
+        enforce_legal_gate=False,
+        require_runtime_secrets=False,
+    )
+
+    assert cfg.cdn.bunny_stream is not None
+    assert cfg.cdn.bunny_stream.short_collection_id == "short-videos"
+    assert cfg.cdn.bunny_stream.short_video_max_duration_seconds == 150

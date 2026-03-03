@@ -27,7 +27,12 @@ class BunnyStreamAdapter(CdnAdapter):
         title = title[:180]
 
         create_payload: dict[str, Any] = {"title": title}
-        if self._cfg.collection_id:
+        has_collection_override = "collection_id_override" in metadata
+        if has_collection_override:
+            override_value = str(metadata.get("collection_id_override") or "").strip()
+            if override_value:
+                create_payload["collectionId"] = override_value
+        elif self._cfg.collection_id:
             create_payload["collectionId"] = self._cfg.collection_id
 
         create_url = f"{self._base_url}/library/{self._cfg.library_id}/videos"

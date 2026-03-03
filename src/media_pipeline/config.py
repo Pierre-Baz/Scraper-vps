@@ -105,6 +105,8 @@ class BunnyStreamConfig:
     library_id: int
     api_key: str
     collection_id: str | None
+    short_collection_id: str | None
+    short_video_max_duration_seconds: int
     playback_base_url: str
 
 
@@ -422,6 +424,11 @@ def load_app_config(
             library_id=library_id,
             api_key=api_key,
             collection_id=_require_env("BUNNY_STREAM_COLLECTION_ID", optional=True),
+            short_collection_id=_require_env("BUNNY_STREAM_SHORT_COLLECTION_ID", optional=True),
+            short_video_max_duration_seconds=_as_positive_int(
+                getenv("SHORT_VIDEO_MAX_DURATION_SECONDS", "120"),
+                "SHORT_VIDEO_MAX_DURATION_SECONDS",
+            ),
             playback_base_url=getenv("BUNNY_STREAM_PLAYBACK_BASE_URL", "https://iframe.mediadelivery.net/embed"),
         )
         if processing.transcode.enabled and processing.transcode.format == "hls":

@@ -66,6 +66,8 @@ Optional:
 - `TELETHON_SESSION` (override session path/name)
 - `TELETHON_SESSION_STRING` (portable authorized Telethon StringSession)
 - `BUNNY_STREAM_COLLECTION_ID`
+- `BUNNY_STREAM_SHORT_COLLECTION_ID`
+- `SHORT_VIDEO_MAX_DURATION_SECONDS` (default `120`)
 - `BUNNY_STREAM_PLAYBACK_BASE_URL`
 
 ### 3) Configure `config.yaml`
@@ -228,7 +230,11 @@ Railway setup (worker):
    - `TELETHON_API_HASH`
    - `BUNNY_STREAM_LIBRARY_ID`
    - `BUNNY_STREAM_API_KEY`
-   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `TELETHON_SESSION_STRING`, `BUNNY_STREAM_COLLECTION_ID`
+   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `TELETHON_SESSION_STRING`, `BUNNY_STREAM_COLLECTION_ID`, `BUNNY_STREAM_SHORT_COLLECTION_ID`, `SHORT_VIDEO_MAX_DURATION_SECONDS`
+
+Shorts collection routing (Bunny Stream):
+- If processed video duration is `<= SHORT_VIDEO_MAX_DURATION_SECONDS` and `BUNNY_STREAM_SHORT_COLLECTION_ID` is set, upload uses that collection.
+- If duration is missing or above threshold, upload forces no Bunny collection assignment (normal videos).
 
 Notes:
 - `config.railway.yaml` stores DB/logs/session and active media working folders under `/data`.

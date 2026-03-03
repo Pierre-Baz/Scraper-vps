@@ -282,6 +282,31 @@ class PipelineRunner:
             raise RuntimeError("Playlist upload did not complete for HLS bundle")
         return playlist_url, playlist_key
 
+    @staticmethod
+    def _as_positive_float(value: Any) -> float | None:
+        if value in (None, ""):
+            return None
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return None
+        if parsed <= 0:
+            return None
+        return parsed
+
+    def _resolve_bunny_collection_override(self, duration_seconds: float | None) -> tuple[str | None, str]:
+        if self._cfg.cdn.adapter != "bunny_stream" or not self._cfg.cdn.bunny_stream:
+            return None, "adapter_not_bunny_stream"
+
+        short_collection_id = (self._cfg.cdn.bunny_stream.short_collection_id or "").strip()
+        if not duration_seconds:
+            return None, "missing_duration"
+        if not short_collection_id:
+            return None, "missing_short_collection"
+        if duration_seconds <= self._cfg.cdn.bunny_stream.short_video_max_duration_seconds:
+            return short_collection_id, "duration_within_short_threshold"
+        return None, "duration_exceeds_short_threshold"
+
     def _build_upload_metadata(self, job: dict[str, Any]) -> dict[str, Any]:
         raw_title = (
             job.get("title")
@@ -298,7 +323,9 @@ class PipelineRunner:
                     source=normalization_source,
                 )
             )
-        return {
+        duration_seconds = self._as_positive_float(job.get("duration"))
+        collection_override, collection_reason = self._resolve_bunny_collection_override(duration_seconds)
+        metadata = {
             "title": normalized_title,
             "telegram_message_id": job.get("telegram_message_id"),
             "telegram_file_id": job.get("telegram_file_id"),
@@ -306,7 +333,25 @@ class PipelineRunner:
             "duration": job.get("duration"),
             "width": job.get("width"),
             "height": job.get("height"),
+            "collection_id_override": collection_override,
         }
+        if self._cfg.cdn.adapter == "bunny_stream":
+            self._logger.info(
+                kv_event(
+                    "bunny_collection_routing",
+                    job_id=job.get("id"),
+                    telegram_message_id=job.get("telegram_message_id"),
+                    duration_seconds=duration_seconds,
+                    short_threshold_seconds=(
+                        self._cfg.cdn.bunny_stream.short_video_max_duration_seconds
+                        if self._cfg.cdn.bunny_stream
+                        else None
+                    ),
+                    selected_collection_id=collection_override,
+                    reason=collection_reason,
+                )
+            )
+        return metadata
 
     async def _handle_failure(self, *, job_id: int, retry_to: JobStatus, stage: str, exc: Exception) -> None:
         message = f"{type(exc).__name__}: {str(exc)}"
