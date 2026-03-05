@@ -111,7 +111,8 @@ class PipelineDB:
                 [("status", ASCENDING), ("completion_notified_at", ASCENDING), ("id", ASCENDING)],
                 name="idx_requests_done_notify",
             )
-            self._counters.create_index([("_id", ASCENDING)], unique=True, name="uniq_counter_id")
+            # MongoDB always provides a unique _id index automatically.
+            # Creating another _id index with explicit "unique" can fail on managed Mongo providers.
 
     def close(self) -> None:
         with self._lock:

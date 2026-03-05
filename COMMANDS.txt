@@ -1,0 +1,235 @@
+PRIVATE-WEB / MEDIA-PIPELINE - COMMANDS
+=======================================
+
+Folder:
+  a:\Code\Private-Web\media-pipeline
+
+Purpose:
+  Server-side queue worker that:
+  1) receives enqueue requests (bot DM and/or HTTP API),
+  2) downloads/processes Telegram media,
+  3) routes upload to Bunny Media or Bunny Shorts library by duration,
+  4) stores queue/state in shared MongoDB,
+  5) optionally triggers backend sync endpoint.
+
+Security:
+  - Use placeholders in docs.
+  - Put real secrets only in platform env variables.
+  - Never commit real tokens/passwords.
+
+
+0) Required software
+--------------------
+- Python 3.11+
+- MongoDB connection
+- ffmpeg/ffprobe available in PATH (recommended)
+
+
+1) Environment (.env)
+---------------------
+Copy template:
+  Copy-Item .env.example .env
+
+Core required:
+  DATABASE_URL=mongodb+srv://USER:PASS@HOST/media_pipeline?retryWrites=true&w=majority
+  MEDIA_PIPELINE_DATABASE_NAME=media_pipeline
+  TELEGRAM_MODE=bot
+  TELEGRAM_CHANNEL=-1001234567890
+
+Mode-specific required:
+  TELEGRAM_MODE=bot  -> TELEGRAM_BOT_TOKEN required
+  TELEGRAM_MODE=user -> TELETHON_API_ID + TELETHON_API_HASH required
+
+Bunny required:
+  BUNNY_MEDIA_LIBRARY_ID=595425
+  BUNNY_MEDIA_COLLECTION_ID=Videos
+  BUNNY_SHORTS_LIBRARY_ID=595426
+  BUNNY_SHORTS_COLLECTION_ID=Videos
+  BUNNY_MEDIA_API_KEY=YOUR_MEDIA_LIBRARY_API_KEY
+  BUNNY_SHORTS_API_KEY=YOUR_SHORTS_LIBRARY_API_KEY
+
+Bunny fallback (optional):
+  BUNNY_API_KEY=YOUR_SHARED_BUNNY_API_KEY
+
+Routing/config:
+  SHORT_VIDEO_MAX_DURATION_SECONDS=120
+  BUNNY_STREAM_PLAYBACK_BASE_URL=https://iframe.mediadelivery.net/embed
+
+API server auth (required if running /enqueue API):
+  ADMIN_TOKEN=CHANGE_ME_PIPELINE_API_TOKEN
+
+Optional:
+  TELETHON_SESSION=media_pipeline_server
+  TELETHON_SESSION_STRING=
+  TELEGRAM_DOWNLOAD_MIN_FREE_BYTES=0
+  ADMIN_SYNC_URL=https://api.your-site.com/api/admin/sync-bunny
+  ADMIN_SYNC_TOKEN=CHANGE_ME_LONG_RANDOM_TOKEN
+  ADMIN_SYNC_HEADER=x-admin-token
+  ADMIN_SYNC_TIMEOUT_SECONDS=300
+  ADMIN_SYNC_CONNECT_TIMEOUT_SECONDS=10
+  ADMIN_SYNC_RETRIES=2
+  ADMIN_SYNC_RETRY_BACKOFF_SECONDS=2
+
+
+2) Config files used at runtime
+-------------------------------
+Default local:
+  config.yaml + .env
+
+Railway default from railway.json:
+  python main.py --config config.railway.yaml --env /dev/null worker
+
+Meaning:
+  - on Railway, env vars come from Railway Variables, not local .env file.
+
+
+3) Install and setup
+--------------------
+Create virtual env:
+  python -m venv venv
+
+Install deps:
+  .\venv\Scripts\python.exe -m pip install -r requirements.txt
+
+Initialize runtime folders and DB indexes:
+  .\venv\Scripts\python.exe main.py init
+
+Authorize Telethon session (if needed):
+  .\venv\Scripts\python.exe main.py auth
+
+
+4) Main commands
+----------------
+Run full mode (watch + worker):
+  .\venv\Scripts\python.exe main.py run
+
+Run request-triggered worker mode:
+  .\venv\Scripts\python.exe main.py worker
+
+Show queue status:
+  .\venv\Scripts\python.exe main.py status
+
+Retry failed jobs:
+  .\venv\Scripts\python.exe main.py retry-failed --to NEW
+  .\venv\Scripts\python.exe main.py retry-failed --to READY
+
+Backfill recent channel messages:
+  .\venv\Scripts\python.exe main.py backfill --limit 100
+
+Diagnostics:
+  .\venv\Scripts\python.exe main.py doctor
+
+Run optional enqueue API:
+  .\venv\Scripts\python.exe main.py api --host 0.0.0.0 --port 8000
+
+
+5) HTTP API endpoints (pipeline service)
+----------------------------------------
+Health:
+  GET /health
+
+Enqueue:
+  POST /enqueue
+  Header:
+    X-Admin-Token: <ADMIN_TOKEN>
+  JSON body:
+    {
+      "channel": "-1001854785121",
+      "message_id": 44,
+      "title": "Optional title metadata"
+    }
+
+channel is optional:
+  If omitted, config telegram.channel is used.
+
+curl example:
+  curl -X POST http://localhost:8000/enqueue ^
+    -H "Content-Type: application/json" ^
+    -H "X-Admin-Token: YOUR_ADMIN_TOKEN" ^
+    -d "{\"message_id\":44}"
+
+
+6) Bot trigger message formats (sent to pipeline bot)
+-----------------------------------------------------
+Accepted examples:
+  https://t.me/c/1854785121/44
+  https://t.me/publicchannel/44
+  -1001854785121/44
+  -1001854785121:44
+  channel=-1001854785121 msg_id=44
+  msg_id=44
+
+Optional metadata title:
+  title=Video Title,Description,creator-slug,Creampie;POV,creampie;pov
+
+Admin sync trigger from bot:
+  -s sync
+  -s sync <token_override>
+
+
+7) What this service sends to backend
+-------------------------------------
+When ADMIN_SYNC_URL is set and sync is triggered:
+  POST <ADMIN_SYNC_URL>
+  Header:
+    <ADMIN_SYNC_HEADER>: <ADMIN_SYNC_TOKEN>
+  Default header:
+    x-admin-token: <ADMIN_SYNC_TOKEN>
+
+
+8) Job routing logic (Media vs Shorts)
+--------------------------------------
+Duration <= SHORT_VIDEO_MAX_DURATION_SECONDS:
+  upload to:
+    BUNNY_SHORTS_LIBRARY_ID + BUNNY_SHORTS_COLLECTION_ID
+
+Duration > threshold:
+  upload to:
+    BUNNY_MEDIA_LIBRARY_ID + BUNNY_MEDIA_COLLECTION_ID
+
+If duration missing:
+  default to Media library route.
+
+
+9) Prisma commands (optional)
+-----------------------------
+Runtime uses pymongo directly.
+Prisma is optional contract tooling.
+
+Generate Prisma client (optional):
+  .\venv\Scripts\python.exe -m prisma generate --schema prisma/schema.prisma
+
+Push Prisma schema to Mongo (optional):
+  .\venv\Scripts\python.exe -m prisma db push --schema prisma/schema.prisma
+
+
+10) Railway quick checklist
+---------------------------
+1. Set Railway Variables for all required env keys above.
+2. Ensure DATABASE_URL is a real host URI (not placeholder like cluster.mongodb.net).
+3. Keep start command:
+     python main.py --config config.railway.yaml --env /dev/null worker
+4. Attach volume mounted at /data.
+5. Check logs for:
+     startup_env_validation_passed
+     worker_started
+
+
+11) Troubleshooting
+-------------------
+Mongo DNS error:
+  - You are using a placeholder URI host.
+  - Replace DATABASE_URL with the real Mongo host.
+  - URL-encode password special chars.
+
+401 on /enqueue:
+  - X-Admin-Token does not match ADMIN_TOKEN.
+
+Bunny upload failure:
+  - Verify library IDs, collection IDs, API keys.
+  - If separate keys are used, set both BUNNY_MEDIA_API_KEY and BUNNY_SHORTS_API_KEY.
+
+No bot processing:
+  - In bot mode, TELEGRAM_BOT_TOKEN must be set.
+  - In user mode, TELETHON_API_ID and TELETHON_API_HASH must be set.
+
