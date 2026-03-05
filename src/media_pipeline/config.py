@@ -87,7 +87,8 @@ class LoggingConfig:
 
 @dataclass(slots=True)
 class DatabaseConfig:
-    path: Path
+    url: str
+    name: str | None
 
 
 @dataclass(slots=True)
@@ -102,12 +103,15 @@ class S3Config:
 
 @dataclass(slots=True)
 class BunnyStreamConfig:
-    library_id: int
     api_key: str
-    collection_id: str | None
-    short_collection_id: str | None
+    media_library_id: int
+    media_collection_id: str | None
+    shorts_library_id: int
+    shorts_collection_id: str | None
     short_video_max_duration_seconds: int
     playback_base_url: str
+    media_api_key: str = ""
+    shorts_api_key: str = ""
 
 
 @dataclass(slots=True)
@@ -197,6 +201,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "database": {
         "path": "pipeline.db",
+        "name": "media_pipeline",
     },
     "cdn": {
         "adapter": "bunny_stream",
@@ -282,24 +287,33 @@ def load_app_config(
     )
 
     database_data = merged.get("database", {})
-    database_path_cfg = str(database_data.get("path", "pipeline.db")).strip()
-    database_path_env_raw = getenv("MEDIA_PIPELINE_DB_PATH")
-    database_path_env = str(database_path_env_raw).strip() if database_path_env_raw is not None else ""
-    database_path_raw = database_path_cfg
-    if database_path_env:
-        # Ignore relative env overrides when config path is absolute (e.g. Railway /data mount).
-        if _is_absolute_path_like(database_path_cfg) and not _is_absolute_path_like(database_path_env):
-            database_path_raw = database_path_cfg
-        else:
-            database_path_raw = database_path_env
-    if not database_path_raw:
-        raise ValueError("database.path (or MEDIA_PIPELINE_DB_PATH) is required")
-    database_path = Path(database_path_raw).expanduser()
-    if not database_path.is_absolute():
-        database_path = (project_root / database_path).resolve()
+    database_name = str(
+        getenv("MEDIA_PIPELINE_DATABASE_NAME", database_data.get("name", "media_pipeline"))
+    ).strip() or "media_pipeline"
+    database_url_env = str(getenv("DATABASE_URL", "")).strip()
+    if database_url_env:
+        database = DatabaseConfig(url=database_url_env, name=database_name)
     else:
-        database_path = database_path.resolve()
-    database = DatabaseConfig(path=database_path)
+        database_path_cfg = str(database_data.get("path", "pipeline.db")).strip()
+        database_path_env_raw = getenv("MEDIA_PIPELINE_DB_PATH")
+        database_path_env = (
+            str(database_path_env_raw).strip() if database_path_env_raw is not None else ""
+        )
+        database_path_raw = database_path_cfg
+        if database_path_env:
+            # Ignore relative env overrides when config path is absolute (e.g. Railway /data mount).
+            if _is_absolute_path_like(database_path_cfg) and not _is_absolute_path_like(database_path_env):
+                database_path_raw = database_path_cfg
+            else:
+                database_path_raw = database_path_env
+        if not database_path_raw:
+            raise ValueError("database.path is required when DATABASE_URL is not set")
+        database_path = Path(database_path_raw).expanduser()
+        if not database_path.is_absolute():
+            database_path = (project_root / database_path).resolve()
+        else:
+            database_path = database_path.resolve()
+        database = DatabaseConfig(url=f"mongomock://{database_path}", name=database_name)
 
     telegram_data = merged["telegram"]
     mode = str(getenv("TELEGRAM_MODE", telegram_data.get("mode", "bot"))).lower().strip()
@@ -414,17 +428,39 @@ def load_app_config(
             secret_access_key=secret_key,
         )
     elif cdn_adapter == "bunny_stream":
+        shared_api_key = (
+            _require_env("BUNNY_API_KEY", optional=True)
+            if require_runtime_secrets
+            else getenv("BUNNY_API_KEY", "")
+        ) or ""
+        media_api_key = str(getenv("BUNNY_MEDIA_API_KEY", "")).strip() or shared_api_key
+        shorts_api_key = str(getenv("BUNNY_SHORTS_API_KEY", "")).strip() or shared_api_key or media_api_key
+        if require_runtime_secrets and not media_api_key:
+            raise ValueError("BUNNY_MEDIA_API_KEY is required (or set BUNNY_API_KEY fallback)")
+        if require_runtime_secrets and not shorts_api_key:
+            raise ValueError("BUNNY_SHORTS_API_KEY is required (or set BUNNY_API_KEY fallback)")
+        media_library_raw = getenv("BUNNY_MEDIA_LIBRARY_ID") or getenv("BUNNY_STREAM_LIBRARY_ID") or "0"
+        shorts_library_raw = getenv("BUNNY_SHORTS_LIBRARY_ID") or media_library_raw
         if require_runtime_secrets:
-            library_id = _as_positive_int(_require_env("BUNNY_STREAM_LIBRARY_ID"), "BUNNY_STREAM_LIBRARY_ID")
-            api_key = _require_env("BUNNY_STREAM_API_KEY")
+            media_library_id = _as_positive_int(media_library_raw, "BUNNY_MEDIA_LIBRARY_ID")
+            shorts_library_id = _as_positive_int(shorts_library_raw, "BUNNY_SHORTS_LIBRARY_ID")
         else:
-            library_id = int(getenv("BUNNY_STREAM_LIBRARY_ID", "0") or 0)
-            api_key = getenv("BUNNY_STREAM_API_KEY", "")
+            media_library_id = int(media_library_raw or 0)
+            shorts_library_id = int(shorts_library_raw or 0)
         bunny_cfg = BunnyStreamConfig(
-            library_id=library_id,
-            api_key=api_key,
-            collection_id=_require_env("BUNNY_STREAM_COLLECTION_ID", optional=True),
-            short_collection_id=_require_env("BUNNY_STREAM_SHORT_COLLECTION_ID", optional=True),
+            api_key=shared_api_key or media_api_key or shorts_api_key,
+            media_api_key=media_api_key,
+            shorts_api_key=shorts_api_key,
+            media_library_id=media_library_id,
+            media_collection_id=(
+                getenv("BUNNY_MEDIA_COLLECTION_ID")
+                or _require_env("BUNNY_STREAM_COLLECTION_ID", optional=True)
+            ),
+            shorts_library_id=shorts_library_id,
+            shorts_collection_id=(
+                getenv("BUNNY_SHORTS_COLLECTION_ID")
+                or _require_env("BUNNY_STREAM_SHORT_COLLECTION_ID", optional=True)
+            ),
             short_video_max_duration_seconds=_as_positive_int(
                 getenv("SHORT_VIDEO_MAX_DURATION_SECONDS", "120"),
                 "SHORT_VIDEO_MAX_DURATION_SECONDS",
@@ -489,6 +525,8 @@ def load_app_config(
 
 def runtime_missing_env_vars(cfg: AppConfig) -> list[str]:
     missing: list[str] = []
+    if cfg.database.url.startswith("mongomock://"):
+        missing.append("DATABASE_URL")
     if cfg.telegram.mode == "user":
         if not cfg.telegram_secrets.api_id:
             missing.append("TELETHON_API_ID")
@@ -498,10 +536,18 @@ def runtime_missing_env_vars(cfg: AppConfig) -> list[str]:
         missing.append("TELEGRAM_BOT_TOKEN")
 
     if cfg.cdn.adapter == "bunny_stream":
-        if not cfg.cdn.bunny_stream or cfg.cdn.bunny_stream.library_id <= 0:
-            missing.append("BUNNY_STREAM_LIBRARY_ID")
-        if not cfg.cdn.bunny_stream or not cfg.cdn.bunny_stream.api_key:
-            missing.append("BUNNY_STREAM_API_KEY")
+        if not cfg.cdn.bunny_stream or cfg.cdn.bunny_stream.media_library_id <= 0:
+            missing.append("BUNNY_MEDIA_LIBRARY_ID")
+        if not cfg.cdn.bunny_stream or cfg.cdn.bunny_stream.shorts_library_id <= 0:
+            missing.append("BUNNY_SHORTS_LIBRARY_ID")
+        if not cfg.cdn.bunny_stream or not cfg.cdn.bunny_stream.media_api_key:
+            missing.append("BUNNY_MEDIA_API_KEY (or BUNNY_API_KEY)")
+        if not cfg.cdn.bunny_stream or not cfg.cdn.bunny_stream.shorts_api_key:
+            missing.append("BUNNY_SHORTS_API_KEY (or BUNNY_API_KEY)")
+        if not cfg.cdn.bunny_stream or not cfg.cdn.bunny_stream.media_collection_id:
+            missing.append("BUNNY_MEDIA_COLLECTION_ID")
+        if not cfg.cdn.bunny_stream or not cfg.cdn.bunny_stream.shorts_collection_id:
+            missing.append("BUNNY_SHORTS_COLLECTION_ID")
     return sorted(set(missing))
 
 

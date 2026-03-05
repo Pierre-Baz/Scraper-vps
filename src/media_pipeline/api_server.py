@@ -35,7 +35,7 @@ def create_app(config_path: str = "config.yaml", env_path: str = ".env") -> Fast
             + ", ".join(missing)
         )
 
-    db = PipelineDB(cfg.database.path)
+    db = PipelineDB(cfg.database.url, cfg.database.name)
     db.init_schema()
 
     admin_token = (os.getenv("ADMIN_TOKEN", "") or "").strip()

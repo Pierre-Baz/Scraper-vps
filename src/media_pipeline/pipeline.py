@@ -235,6 +235,14 @@ class PipelineRunner:
                     file_path.name,
                 )
                 metadata = self._build_upload_metadata(latest)
+                self._db.update_job(
+                    job_id=job_id,
+                    fields={
+                        "routing_reason": metadata.get("routing_reason"),
+                        "routing_library_id": metadata.get("library_id_override"),
+                        "routing_collection_id": metadata.get("collection_id_override"),
+                    },
+                )
                 result = await asyncio.to_thread(self._cdn.upload_file, file_path, remote_key, metadata)
                 url = result.public_url
                 object_key = result.cdn_id or remote_key
@@ -294,18 +302,22 @@ class PipelineRunner:
             return None
         return parsed
 
-    def _resolve_bunny_collection_override(self, duration_seconds: float | None) -> tuple[str | None, str]:
+    def _resolve_bunny_routing(
+        self, duration_seconds: float | None
+    ) -> tuple[int | None, str | None, str]:
         if self._cfg.cdn.adapter != "bunny_stream" or not self._cfg.cdn.bunny_stream:
-            return None, "adapter_not_bunny_stream"
+            return None, None, "adapter_not_bunny_stream"
 
-        short_collection_id = (self._cfg.cdn.bunny_stream.short_collection_id or "").strip()
+        bunny_cfg = self._cfg.cdn.bunny_stream
+        media_library_id = int(bunny_cfg.media_library_id)
+        shorts_library_id = int(bunny_cfg.shorts_library_id or bunny_cfg.media_library_id)
+        media_collection_id = (bunny_cfg.media_collection_id or "").strip() or None
+        shorts_collection_id = (bunny_cfg.shorts_collection_id or "").strip() or None
         if not duration_seconds:
-            return None, "missing_duration"
-        if not short_collection_id:
-            return None, "missing_short_collection"
-        if duration_seconds <= self._cfg.cdn.bunny_stream.short_video_max_duration_seconds:
-            return short_collection_id, "duration_within_short_threshold"
-        return None, "duration_exceeds_short_threshold"
+            return media_library_id, media_collection_id, "missing_duration_fallback_media"
+        if duration_seconds <= bunny_cfg.short_video_max_duration_seconds:
+            return shorts_library_id, shorts_collection_id, "duration_within_short_threshold"
+        return media_library_id, media_collection_id, "duration_exceeds_short_threshold"
 
     def _build_upload_metadata(self, job: dict[str, Any]) -> dict[str, Any]:
         raw_title = (
@@ -324,7 +336,9 @@ class PipelineRunner:
                 )
             )
         duration_seconds = self._as_positive_float(job.get("duration"))
-        collection_override, collection_reason = self._resolve_bunny_collection_override(duration_seconds)
+        selected_library_id, selected_collection_id, routing_reason = self._resolve_bunny_routing(
+            duration_seconds
+        )
         metadata = {
             "title": normalized_title,
             "telegram_message_id": job.get("telegram_message_id"),
@@ -333,12 +347,14 @@ class PipelineRunner:
             "duration": job.get("duration"),
             "width": job.get("width"),
             "height": job.get("height"),
-            "collection_id_override": collection_override,
+            "library_id_override": selected_library_id,
+            "collection_id_override": selected_collection_id,
+            "routing_reason": routing_reason,
         }
         if self._cfg.cdn.adapter == "bunny_stream":
             self._logger.info(
                 kv_event(
-                    "bunny_collection_routing",
+                    "bunny_library_routing",
                     job_id=job.get("id"),
                     telegram_message_id=job.get("telegram_message_id"),
                     duration_seconds=duration_seconds,
@@ -347,8 +363,9 @@ class PipelineRunner:
                         if self._cfg.cdn.bunny_stream
                         else None
                     ),
-                    selected_collection_id=collection_override,
-                    reason=collection_reason,
+                    selected_library_id=selected_library_id,
+                    selected_collection_id=selected_collection_id,
+                    reason=routing_reason,
                 )
             )
         return metadata

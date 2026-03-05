@@ -12,7 +12,7 @@ The runtime enforces:
 - Accepts enqueue triggers from:
   - Telegram bot DM (allowlisted users only)
   - Optional HTTP endpoint (`POST /enqueue`)
-- Stores requests/jobs/state in a local SQLite file (`pipeline.db` by default)
+- Stores requests/jobs/state in shared MongoDB (`DATABASE_URL`)
 - Downloads media from Telegram via **Telethon** (server-side bandwidth, not home internet)
 - Processes media and uploads to Bunny Stream using existing adapter
 - Logs to `pipeline.log`
@@ -50,7 +50,10 @@ pip install -r requirements.txt
 Required for worker runtime:
 - User mode: `TELETHON_API_ID`, `TELETHON_API_HASH`
 - Bot mode: `TELEGRAM_BOT_TOKEN`
-- Bunny Stream adapter: `BUNNY_STREAM_LIBRARY_ID`, `BUNNY_STREAM_API_KEY`
+- Bunny Stream adapter:
+  - `BUNNY_MEDIA_API_KEY` (or `BUNNY_API_KEY` fallback)
+  - `BUNNY_SHORTS_API_KEY` (or `BUNNY_API_KEY` fallback)
+  - `BUNNY_MEDIA_LIBRARY_ID`, `BUNNY_SHORTS_LIBRARY_ID`
 
 Optional:
 - `TELEGRAM_BOT_TOKEN` (required if using bot DM trigger)
@@ -65,15 +68,16 @@ Optional:
 - `ADMIN_SYNC_RETRY_BACKOFF_SECONDS` (backoff base between retries, default `2`)
 - `TELETHON_SESSION` (override session path/name)
 - `TELETHON_SESSION_STRING` (portable authorized Telethon StringSession)
-- `BUNNY_STREAM_COLLECTION_ID`
-- `BUNNY_STREAM_SHORT_COLLECTION_ID`
+- `BUNNY_MEDIA_COLLECTION_ID`
+- `BUNNY_SHORTS_COLLECTION_ID`
 - `SHORT_VIDEO_MAX_DURATION_SECONDS` (default `120`)
 - `BUNNY_STREAM_PLAYBACK_BASE_URL`
 
 ### 3) Configure `config.yaml`
 Set:
 - `legal.permission_acknowledged: true` (only if authorized)
-- `database.path` (local SQLite path, default `pipeline.db`)
+- `DATABASE_URL` (shared MongoDB URI)
+- `database.name` (logical DB name, default `media_pipeline`)
 - `telegram.channel` (default channel for `msg_id=<id>`)
 - `telegram.allowed_channels` (enforced allowlist for all triggers)
 - `telegram.bot.allowed_user_ids` (DM trigger allowlist)
@@ -181,8 +185,8 @@ curl -X POST http://localhost:8000/enqueue \
   -d '{"message_id":44}'
 ```
 
-## Local state (SQLite)
-SQLite tables:
+## Shared state (MongoDB)
+Mongo collections:
 - `jobs`
 - `requests`
 - `state`
@@ -214,7 +218,7 @@ docker compose logs -f worker
 docker compose logs -f api
 ```
 
-The compose file mounts project folders for logs/media artifacts and stores state in local SQLite (`database.path`).
+The compose file mounts project folders for logs/media artifacts and uses shared MongoDB (`DATABASE_URL`).
 
 ### Option B: Fly.io / Railway
 Use a true worker/background service (always-on), not only request-driven web handlers.
@@ -228,18 +232,22 @@ Railway setup (worker):
    - `TELEGRAM_CHANNEL`
    - `TELETHON_API_ID`
    - `TELETHON_API_HASH`
-   - `BUNNY_STREAM_LIBRARY_ID`
-   - `BUNNY_STREAM_API_KEY`
-   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `TELETHON_SESSION_STRING`, `BUNNY_STREAM_COLLECTION_ID`, `BUNNY_STREAM_SHORT_COLLECTION_ID`, `SHORT_VIDEO_MAX_DURATION_SECONDS`
+   - `BUNNY_MEDIA_API_KEY` (or `BUNNY_API_KEY` fallback)
+   - `BUNNY_SHORTS_API_KEY` (or `BUNNY_API_KEY` fallback)
+   - `BUNNY_MEDIA_LIBRARY_ID`
+   - `BUNNY_SHORTS_LIBRARY_ID`
+   - `BUNNY_MEDIA_COLLECTION_ID`
+   - `BUNNY_SHORTS_COLLECTION_ID`
+   - optional: `TELEGRAM_BOT_TOKEN`, `TELETHON_SESSION`, `TELETHON_SESSION_STRING`, `SHORT_VIDEO_MAX_DURATION_SECONDS`
 
 Shorts collection routing (Bunny Stream):
-- If processed video duration is `<= SHORT_VIDEO_MAX_DURATION_SECONDS` and `BUNNY_STREAM_SHORT_COLLECTION_ID` is set, upload uses that collection.
+- If processed video duration is `<= SHORT_VIDEO_MAX_DURATION_SECONDS`, upload routes to shorts library + shorts collection.
 - If duration is missing or above threshold, upload forces no Bunny collection assignment (normal videos).
 
 Notes:
 - `config.railway.yaml` stores DB/logs/session and active media working folders under `/data`.
 - Failed-job artifacts are deleted on terminal failure (not persisted under `/data`).
-- With SQLite, keep request enqueue + worker processing in the same service/volume.
+- With MongoDB, request enqueue + worker processing can run on separate hosts sharing the same `DATABASE_URL`.
 - For HTTP trigger on Railway, either:
   - use bot DM trigger (recommended with single worker service), or
   - move to shared external DB before splitting API and worker services.
@@ -282,4 +290,4 @@ After deploying parser compatibility updates, run one backend sync to re-parse h
   - Optionally raise `ADMIN_SYNC_RETRIES` to tolerate transient backend slowness.
 
 - Database path issues
-  - Ensure `database.path` (or `MEDIA_PIPELINE_DB_PATH`) points to a writable file location.
+  - Ensure `DATABASE_URL` points to a reachable MongoDB instance.

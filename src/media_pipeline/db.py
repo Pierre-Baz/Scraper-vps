@@ -1,12 +1,20 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
 
+from pymongo import ASCENDING, MongoClient, ReturnDocument
+from pymongo.collection import Collection
+from pymongo.errors import DuplicateKeyError
+
 from .types import JobStatus, TelegramMedia
 from .utils import next_attempt_iso, utc_now_iso
+
+try:
+    import mongomock  # type: ignore
+except Exception:  # pragma: no cover
+    mongomock = None  # type: ignore
 
 
 class PipelineDB:
@@ -32,189 +40,164 @@ class PipelineDB:
         "cdn_object_key",
         "next_attempt_at",
         "telegram_chat_id",
+        "routing_reason",
+        "routing_library_id",
+        "routing_collection_id",
     }
 
-    def __init__(self, db_path: str | Path) -> None:
-        raw_path = str(db_path or "").strip()
-        if not raw_path:
-            raise ValueError("database.path is required")
+    def __init__(self, database_url_or_path: str | Path, database_name: str | None = None) -> None:
+        raw = str(database_url_or_path or "").strip()
+        if not raw:
+            raise ValueError("database url is required")
 
         self._lock = threading.RLock()
-        self.db_path = Path(raw_path).expanduser().resolve()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.execute("PRAGMA busy_timeout=5000")
+        self.db_path = raw
+        self._client, resolved_db_name = self._build_client(raw, database_name)
+        self._db = self._client[resolved_db_name]
+        self._jobs: Collection = self._db["jobs"]
+        self._state: Collection = self._db["state"]
+        self._requests: Collection = self._db["requests"]
+        self._counters: Collection = self._db["counters"]
+
+    def _build_client(
+        self, raw: str, database_name: str | None
+    ) -> tuple[MongoClient, str]:
+        if raw.startswith("mongodb://") or raw.startswith("mongodb+srv://"):
+            client = MongoClient(raw)
+            parsed_name: str | None = None
+            try:
+                default_db = client.get_default_database()
+                parsed_name = default_db.name if default_db else None
+            except Exception:
+                parsed_name = None
+            resolved = (database_name or parsed_name or "media_pipeline").strip()
+            return client, resolved
+
+        if raw.startswith("mongomock://"):
+            if mongomock is None:
+                raise RuntimeError("mongomock is required for mongomock:// urls")
+            client = mongomock.MongoClient()
+            resolved = (database_name or "media_pipeline_test").strip()
+            return client, resolved
+
+        # Legacy path input is treated as an in-memory mock DB for tests/local dry-runs.
+        if mongomock is None:
+            raise RuntimeError(
+                "Legacy sqlite paths are no longer supported without mongomock installed."
+            )
+        legacy_path = Path(raw).expanduser()
+        db_name = (database_name or legacy_path.stem or "media_pipeline").strip()
+        return mongomock.MongoClient(), db_name
 
     def init_schema(self) -> None:
         with self._lock:
-            self._conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS jobs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    telegram_message_id INTEGER NOT NULL,
-                    telegram_chat_id TEXT NOT NULL,
-                    telegram_file_id TEXT,
-                    telegram_unique_file_id TEXT,
-                    original_filename TEXT,
-                    title TEXT,
-                    local_path TEXT,
-                    processed_path TEXT,
-                    bundle_dir TEXT,
-                    thumbnail_path TEXT,
-                    mime_type TEXT,
-                    file_size INTEGER,
-                    sha256 TEXT,
-                    duration REAL,
-                    width INTEGER,
-                    height INTEGER,
-                    status TEXT NOT NULL,
-                    retries_count INTEGER NOT NULL DEFAULT 0,
-                    last_error TEXT,
-                    cdn_url TEXT,
-                    cdn_object_key TEXT,
-                    next_attempt_at TEXT,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    UNIQUE(telegram_chat_id, telegram_message_id)
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_jobs_status_due
-                    ON jobs(status, next_attempt_at, id);
-                CREATE INDEX IF NOT EXISTS idx_jobs_sha_status
-                    ON jobs(sha256, status);
-
-                CREATE TABLE IF NOT EXISTS state (
-                    key TEXT PRIMARY KEY,
-                    value TEXT,
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS requests (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    channel_identifier TEXT NOT NULL,
-                    message_id INTEGER NOT NULL,
-                    title TEXT,
-                    requested_by TEXT NOT NULL,
-                    request_chat_id INTEGER,
-                    request_message_id INTEGER,
-                    pipeline_job_id INTEGER,
-                    error TEXT,
-                    completion_notified_at TEXT
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_requests_status_id
-                    ON requests(status, id);
-                CREATE INDEX IF NOT EXISTS idx_requests_done_notify
-                    ON requests(status, completion_notified_at, id);
-                """
+            self._jobs.create_index(
+                [("telegram_chat_id", ASCENDING), ("telegram_message_id", ASCENDING)],
+                unique=True,
+                name="uniq_chat_message",
             )
-            self._conn.commit()
+            self._jobs.create_index(
+                [("status", ASCENDING), ("next_attempt_at", ASCENDING), ("id", ASCENDING)],
+                name="idx_jobs_status_due",
+            )
+            self._jobs.create_index(
+                [("sha256", ASCENDING), ("status", ASCENDING)],
+                name="idx_jobs_sha_status",
+            )
+            self._state.create_index([("key", ASCENDING)], unique=True, name="uniq_state_key")
+            self._requests.create_index([("id", ASCENDING)], unique=True, name="uniq_request_id")
+            self._requests.create_index([("status", ASCENDING), ("id", ASCENDING)], name="idx_requests_status_id")
+            self._requests.create_index(
+                [("status", ASCENDING), ("completion_notified_at", ASCENDING), ("id", ASCENDING)],
+                name="idx_requests_done_notify",
+            )
+            self._counters.create_index([("_id", ASCENDING)], unique=True, name="uniq_counter_id")
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            self._client.close()
+
+    def _next_id(self, key: str) -> int:
+        result = self._counters.find_one_and_update(
+            {"_id": key},
+            {"$inc": {"value": 1}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        value = int((result or {}).get("value", 1))
+        if value < 1:
+            self._counters.update_one({"_id": key}, {"$set": {"value": 1}}, upsert=True)
+            return 1
+        return value
 
     def insert_media_job(self, media: TelegramMedia) -> tuple[int, bool]:
         with self._lock:
             now = utc_now_iso()
+            job_id = self._next_id("jobs")
+            payload: dict[str, Any] = {
+                "id": job_id,
+                "telegram_message_id": int(media.message_id),
+                "telegram_chat_id": str(media.chat_id),
+                "telegram_file_id": media.file_id,
+                "telegram_unique_file_id": media.file_unique_id,
+                "original_filename": media.filename,
+                "title": media.title,
+                "local_path": None,
+                "processed_path": None,
+                "bundle_dir": None,
+                "thumbnail_path": None,
+                "mime_type": media.mime_type,
+                "file_size": media.file_size,
+                "sha256": None,
+                "duration": media.duration,
+                "width": media.width,
+                "height": media.height,
+                "status": JobStatus.NEW.value,
+                "retries_count": 0,
+                "last_error": None,
+                "cdn_url": None,
+                "cdn_object_key": None,
+                "next_attempt_at": None,
+                "created_at": now,
+                "updated_at": now,
+            }
             try:
-                cursor = self._conn.execute(
-                    """
-                    INSERT INTO jobs (
-                        telegram_message_id,
-                        telegram_chat_id,
-                        telegram_file_id,
-                        telegram_unique_file_id,
-                        original_filename,
-                        title,
-                        local_path,
-                        processed_path,
-                        bundle_dir,
-                        thumbnail_path,
-                        mime_type,
-                        file_size,
-                        sha256,
-                        duration,
-                        width,
-                        height,
-                        status,
-                        retries_count,
-                        last_error,
-                        cdn_url,
-                        cdn_object_key,
-                        next_attempt_at,
-                        created_at,
-                        updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        int(media.message_id),
-                        str(media.chat_id),
-                        media.file_id,
-                        media.file_unique_id,
-                        media.filename,
-                        media.title,
-                        None,
-                        None,
-                        None,
-                        None,
-                        media.mime_type,
-                        media.file_size,
-                        None,
-                        media.duration,
-                        media.width,
-                        media.height,
-                        JobStatus.NEW.value,
-                        0,
-                        None,
-                        None,
-                        None,
-                        None,
-                        now,
-                        now,
-                    ),
+                self._jobs.insert_one(payload)
+                return job_id, True
+            except DuplicateKeyError:
+                existing = self._jobs.find_one(
+                    {
+                        "telegram_chat_id": str(media.chat_id),
+                        "telegram_message_id": int(media.message_id),
+                    },
+                    {"id": 1},
                 )
-                self._conn.commit()
-                return int(cursor.lastrowid), True
-            except sqlite3.IntegrityError:
-                row = self._conn.execute(
-                    """
-                    SELECT id
-                    FROM jobs
-                    WHERE telegram_chat_id = ? AND telegram_message_id = ?
-                    """,
-                    (str(media.chat_id), int(media.message_id)),
-                ).fetchone()
-                if row is None:
+                if not existing:
                     raise RuntimeError("Failed to insert or resolve media job id")
-                return int(row["id"]), False
+                return int(existing["id"]), False
 
     def get_job(self, job_id: int) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (int(job_id),)).fetchone()
-            return self._row_to_dict(row)
+            doc = self._jobs.find_one({"id": int(job_id)})
+            return self._doc_to_dict(doc)
 
     def get_due_job_ids(self, status: JobStatus, limit: int) -> list[int]:
         with self._lock:
             now_iso = utc_now_iso()
-            rows = self._conn.execute(
-                """
-                SELECT id
-                FROM jobs
-                WHERE status = ?
-                  AND (next_attempt_at IS NULL OR next_attempt_at = '' OR next_attempt_at <= ?)
-                ORDER BY id ASC
-                LIMIT ?
-                """,
-                (status.value, now_iso, max(1, int(limit))),
-            ).fetchall()
-            return [int(row["id"]) for row in rows]
+            query = {
+                "status": status.value,
+                "$or": [
+                    {"next_attempt_at": None},
+                    {"next_attempt_at": ""},
+                    {"next_attempt_at": {"$lte": now_iso}},
+                ],
+            }
+            cursor = (
+                self._jobs.find(query, {"id": 1})
+                .sort("id", ASCENDING)
+                .limit(max(1, int(limit)))
+            )
+            return [int(item["id"]) for item in cursor]
 
     def update_job(self, job_id: int, fields: dict[str, Any]) -> None:
         if not fields:
@@ -228,11 +211,7 @@ class PipelineDB:
             if not updates:
                 return
             updates["updated_at"] = utc_now_iso()
-            assignments = ", ".join(f"{key} = ?" for key in updates)
-            values = [updates[key] for key in updates]
-            values.append(int(job_id))
-            self._conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", values)
-            self._conn.commit()
+            self._jobs.update_one({"id": int(job_id)}, {"$set": updates})
 
     def transition_status(
         self,
@@ -259,131 +238,118 @@ class PipelineDB:
         max_seconds: int,
     ) -> tuple[JobStatus, int, str | None]:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT retries_count FROM jobs WHERE id = ?",
-                (int(job_id),),
-            ).fetchone()
-            if row is None:
+            doc = self._jobs.find_one({"id": int(job_id)}, {"retries_count": 1})
+            if not doc:
                 raise RuntimeError(f"Job {job_id} not found for retry")
 
-            retries = int(row["retries_count"] or 0) + 1
+            retries = int(doc.get("retries_count") or 0) + 1
             if retries > max_retries:
                 target_status = JobStatus.FAILED
                 next_attempt = None
             else:
                 target_status = retry_status
-                next_attempt = next_attempt_iso(retry_number=retries, base_seconds=base_seconds, max_seconds=max_seconds)
+                next_attempt = next_attempt_iso(
+                    retry_number=retries,
+                    base_seconds=base_seconds,
+                    max_seconds=max_seconds,
+                )
 
-            self._conn.execute(
-                """
-                UPDATE jobs
-                SET retries_count = ?,
-                    status = ?,
-                    last_error = ?,
-                    next_attempt_at = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    retries,
-                    target_status.value,
-                    error_message,
-                    next_attempt,
-                    utc_now_iso(),
-                    int(job_id),
-                ),
+            self._jobs.update_one(
+                {"id": int(job_id)},
+                {
+                    "$set": {
+                        "retries_count": retries,
+                        "status": target_status.value,
+                        "last_error": error_message[:1000],
+                        "next_attempt_at": next_attempt,
+                        "updated_at": utc_now_iso(),
+                    }
+                },
             )
-            self._conn.commit()
             return target_status, retries, next_attempt
 
-    def find_uploaded_by_sha256(self, sha256_value: str, exclude_job_id: int | None = None) -> dict[str, Any] | None:
+    def find_uploaded_by_sha256(
+        self, sha256_value: str, exclude_job_id: int | None = None
+    ) -> dict[str, Any] | None:
         with self._lock:
-            query = "SELECT * FROM jobs WHERE sha256 = ? AND status = ?"
-            params: list[Any] = [sha256_value, JobStatus.UPLOADED.value]
+            query: dict[str, Any] = {
+                "sha256": sha256_value,
+                "status": JobStatus.UPLOADED.value,
+            }
             if exclude_job_id is not None:
-                query += " AND id != ?"
-                params.append(int(exclude_job_id))
-            query += " ORDER BY id ASC LIMIT 1"
-            row = self._conn.execute(query, params).fetchone()
-            return self._row_to_dict(row)
+                query["id"] = {"$ne": int(exclude_job_id)}
+            doc = self._jobs.find_one(query, sort=[("id", ASCENDING)])
+            return self._doc_to_dict(doc)
 
     def counts_by_status(self) -> dict[str, int]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT status, COUNT(*) AS total FROM jobs GROUP BY status"
-            ).fetchall()
-            return {str(row["status"]): int(row["total"]) for row in rows if row["status"] is not None}
+            pipeline = [
+                {"$group": {"_id": "$status", "total": {"$sum": 1}}},
+            ]
+            rows = list(self._jobs.aggregate(pipeline))
+            return {
+                str(row["_id"]): int(row.get("total", 0))
+                for row in rows
+                if row.get("_id") is not None
+            }
 
     def request_counts_by_status(self) -> dict[str, int]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT status, COUNT(*) AS total FROM requests GROUP BY status"
-            ).fetchall()
-            return {str(row["status"]): int(row["total"]) for row in rows if row["status"] is not None}
+            pipeline = [{"$group": {"_id": "$status", "total": {"$sum": 1}}}]
+            rows = list(self._requests.aggregate(pipeline))
+            return {
+                str(row["_id"]): int(row.get("total", 0))
+                for row in rows
+                if row.get("_id") is not None
+            }
 
     def requeue_failed(self, to_status: JobStatus) -> int:
         with self._lock:
-            cursor = self._conn.execute(
-                """
-                UPDATE jobs
-                SET status = ?,
-                    retries_count = 0,
-                    last_error = NULL,
-                    next_attempt_at = NULL,
-                    updated_at = ?
-                WHERE status = ?
-                """,
-                (to_status.value, utc_now_iso(), JobStatus.FAILED.value),
+            result = self._jobs.update_many(
+                {"status": JobStatus.FAILED.value},
+                {
+                    "$set": {
+                        "status": to_status.value,
+                        "retries_count": 0,
+                        "last_error": None,
+                        "next_attempt_at": None,
+                        "updated_at": utc_now_iso(),
+                    }
+                },
             )
-            self._conn.commit()
-            return int(cursor.rowcount or 0)
+            return int(result.modified_count or 0)
 
     def recover_inflight_jobs(self) -> dict[str, int]:
         with self._lock:
             now = utc_now_iso()
-            to_new = self._conn.execute(
-                """
-                UPDATE jobs
-                SET status = ?, next_attempt_at = NULL, updated_at = ?
-                WHERE status IN (?, ?)
-                """,
-                (JobStatus.NEW.value, now, JobStatus.PROCESSING.value, JobStatus.DOWNLOADED.value),
+            to_new = self._jobs.update_many(
+                {"status": {"$in": [JobStatus.PROCESSING.value, JobStatus.DOWNLOADED.value]}},
+                {"$set": {"status": JobStatus.NEW.value, "next_attempt_at": None, "updated_at": now}},
             )
-            to_ready = self._conn.execute(
-                """
-                UPDATE jobs
-                SET status = ?, next_attempt_at = NULL, updated_at = ?
-                WHERE status = ?
-                """,
-                (JobStatus.READY.value, now, JobStatus.UPLOADING.value),
+            to_ready = self._jobs.update_many(
+                {"status": JobStatus.UPLOADING.value},
+                {"$set": {"status": JobStatus.READY.value, "next_attempt_at": None, "updated_at": now}},
             )
-            self._conn.commit()
             return {
-                "to_new": int(to_new.rowcount or 0),
-                "to_ready": int(to_ready.rowcount or 0),
+                "to_new": int(to_new.modified_count or 0),
+                "to_ready": int(to_ready.modified_count or 0),
             }
 
     def set_state(self, key: str, value: str) -> None:
         with self._lock:
             now = utc_now_iso()
-            self._conn.execute(
-                """
-                INSERT INTO state (key, value, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
-                    value = excluded.value,
-                    updated_at = excluded.updated_at
-                """,
-                (str(key), str(value), now),
+            self._state.update_one(
+                {"key": str(key)},
+                {"$set": {"value": str(value), "updated_at": now}},
+                upsert=True,
             )
-            self._conn.commit()
 
     def get_state(self, key: str, default: str | None = None) -> str | None:
         with self._lock:
-            row = self._conn.execute("SELECT value FROM state WHERE key = ?", (str(key),)).fetchone()
-            if row is None:
+            doc = self._state.find_one({"key": str(key)}, {"value": 1})
+            if not doc:
                 return default
-            value = row["value"]
+            value = doc.get("value")
             return str(value) if value is not None else default
 
     def insert_request(
@@ -398,116 +364,90 @@ class PipelineDB:
     ) -> int:
         with self._lock:
             now = utc_now_iso()
-            cursor = self._conn.execute(
-                """
-                INSERT INTO requests (
-                    created_at,
-                    updated_at,
-                    status,
-                    channel_identifier,
-                    message_id,
-                    title,
-                    requested_by,
-                    request_chat_id,
-                    request_message_id,
-                    pipeline_job_id,
-                    error,
-                    completion_notified_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    now,
-                    now,
-                    "NEW",
-                    str(channel_identifier),
-                    int(message_id),
-                    title,
-                    str(requested_by),
-                    request_chat_id,
-                    request_message_id,
-                    None,
-                    None,
-                    None,
-                ),
+            request_id = self._next_id("requests")
+            self._requests.insert_one(
+                {
+                    "id": request_id,
+                    "created_at": now,
+                    "updated_at": now,
+                    "status": "NEW",
+                    "channel_identifier": str(channel_identifier),
+                    "message_id": int(message_id),
+                    "title": title,
+                    "requested_by": str(requested_by),
+                    "request_chat_id": request_chat_id,
+                    "request_message_id": request_message_id,
+                    "pipeline_job_id": None,
+                    "error": None,
+                    "completion_notified_at": None,
+                }
             )
-            self._conn.commit()
-            return int(cursor.lastrowid)
+            return request_id
 
     def get_request(self, request_id: int) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM requests WHERE id = ?", (int(request_id),)).fetchone()
-            return self._row_to_dict(row)
+            doc = self._requests.find_one({"id": int(request_id)})
+            return self._doc_to_dict(doc)
 
     def get_new_requests(self, limit: int) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM requests WHERE status = 'NEW' ORDER BY id ASC LIMIT ?",
-                (max(1, int(limit)),),
-            ).fetchall()
-            return [doc for doc in (self._row_to_dict(row) for row in rows) if doc is not None]
+            cursor = (
+                self._requests.find({"status": "NEW"})
+                .sort("id", ASCENDING)
+                .limit(max(1, int(limit)))
+            )
+            return [doc for doc in (self._doc_to_dict(item) for item in cursor) if doc is not None]
 
     def mark_request_done(self, request_id: int, *, pipeline_job_id: int) -> None:
         with self._lock:
-            self._conn.execute(
-                """
-                UPDATE requests
-                SET status = 'DONE',
-                    pipeline_job_id = ?,
-                    error = NULL,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (int(pipeline_job_id), utc_now_iso(), int(request_id)),
+            self._requests.update_one(
+                {"id": int(request_id)},
+                {
+                    "$set": {
+                        "status": "DONE",
+                        "pipeline_job_id": int(pipeline_job_id),
+                        "error": None,
+                        "updated_at": utc_now_iso(),
+                    }
+                },
             )
-            self._conn.commit()
 
     def mark_request_failed(self, request_id: int, *, error: str) -> None:
         with self._lock:
-            self._conn.execute(
-                """
-                UPDATE requests
-                SET status = 'FAILED',
-                    error = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (error[:1000], utc_now_iso(), int(request_id)),
+            self._requests.update_one(
+                {"id": int(request_id)},
+                {
+                    "$set": {
+                        "status": "FAILED",
+                        "error": error[:1000],
+                        "updated_at": utc_now_iso(),
+                    }
+                },
             )
-            self._conn.commit()
 
     def get_requests_pending_completion_notice(self, limit: int) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT *
-                FROM requests
-                WHERE status = 'DONE'
-                  AND request_chat_id IS NOT NULL
-                  AND pipeline_job_id IS NOT NULL
-                  AND completion_notified_at IS NULL
-                ORDER BY id ASC
-                LIMIT ?
-                """,
-                (max(1, int(limit)),),
-            ).fetchall()
-            return [doc for doc in (self._row_to_dict(row) for row in rows) if doc is not None]
+            query = {
+                "status": "DONE",
+                "request_chat_id": {"$ne": None},
+                "pipeline_job_id": {"$ne": None},
+                "completion_notified_at": None,
+            }
+            cursor = self._requests.find(query).sort("id", ASCENDING).limit(max(1, int(limit)))
+            return [doc for doc in (self._doc_to_dict(item) for item in cursor) if doc is not None]
 
     def mark_request_completion_notified(self, request_id: int) -> None:
         with self._lock:
             now = utc_now_iso()
-            self._conn.execute(
-                """
-                UPDATE requests
-                SET completion_notified_at = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (now, now, int(request_id)),
+            self._requests.update_one(
+                {"id": int(request_id)},
+                {"$set": {"completion_notified_at": now, "updated_at": now}},
             )
-            self._conn.commit()
 
     @staticmethod
-    def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
-        if row is None:
+    def _doc_to_dict(doc: dict[str, Any] | None) -> dict[str, Any] | None:
+        if doc is None:
             return None
-        return dict(row)
+        normalized = dict(doc)
+        normalized.pop("_id", None)
+        return normalized

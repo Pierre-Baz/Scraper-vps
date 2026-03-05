@@ -70,7 +70,7 @@ class WorkerService:
         self._logger.info(
             kv_event(
                 "worker_started",
-                db_path=str(self._db.db_path),
+                db_url=str(self._db.db_path),
                 requests_poll_seconds=self._cfg.workers.request_poll_interval_seconds,
                 completion_notify_seconds=self._cfg.workers.completion_notify_interval_seconds,
                 download_min_free_bytes=self._cfg.telegram.download_min_free_bytes,

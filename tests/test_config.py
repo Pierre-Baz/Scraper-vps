@@ -5,7 +5,7 @@ from pathlib import Path
 from media_pipeline.config import load_app_config
 
 
-def test_blank_media_pipeline_db_path_env_falls_back_to_config(tmp_path: Path, monkeypatch) -> None:
+def test_blank_media_pipeline_db_path_env_falls_back_to_mock_url(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("MEDIA_PIPELINE_DB_PATH", raising=False)
 
     config_path = tmp_path / "config.yaml"
@@ -38,7 +38,8 @@ def test_blank_media_pipeline_db_path_env_falls_back_to_config(tmp_path: Path, m
         require_runtime_secrets=False,
     )
 
-    assert cfg.database.path == (tmp_path / "pipeline.db").resolve()
+    assert cfg.database.url.startswith("mongomock://")
+    assert cfg.database.url.endswith(str((tmp_path / "pipeline.db").resolve()))
 
 
 def test_relative_db_env_does_not_override_absolute_config_path(tmp_path: Path, monkeypatch) -> None:
@@ -71,8 +72,9 @@ def test_relative_db_env_does_not_override_absolute_config_path(tmp_path: Path, 
         require_runtime_secrets=False,
     )
 
-    assert cfg.database.path.as_posix().endswith("/data/pipeline.db")
-    assert cfg.database.path != (tmp_path / "pipeline.db").resolve()
+    assert cfg.database.url.startswith("mongomock://")
+    assert cfg.database.url.replace("\\", "/").endswith("/data/pipeline.db")
+    assert cfg.database.name == "media_pipeline"
 
 
 def test_telethon_session_string_loaded_from_env(tmp_path: Path, monkeypatch) -> None:
@@ -143,9 +145,11 @@ def test_telegram_download_min_free_bytes_env_override(tmp_path: Path, monkeypat
 
 
 def test_bunny_short_collection_env_settings_are_loaded(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("BUNNY_STREAM_LIBRARY_ID", "595425")
-    monkeypatch.setenv("BUNNY_STREAM_API_KEY", "secret")
-    monkeypatch.setenv("BUNNY_STREAM_SHORT_COLLECTION_ID", "short-videos")
+    monkeypatch.setenv("BUNNY_API_KEY", "secret")
+    monkeypatch.setenv("BUNNY_MEDIA_LIBRARY_ID", "595425")
+    monkeypatch.setenv("BUNNY_SHORTS_LIBRARY_ID", "595426")
+    monkeypatch.setenv("BUNNY_MEDIA_COLLECTION_ID", "Videos")
+    monkeypatch.setenv("BUNNY_SHORTS_COLLECTION_ID", "short-videos")
     monkeypatch.setenv("SHORT_VIDEO_MAX_DURATION_SECONDS", "150")
 
     config_path = tmp_path / "config.yaml"
@@ -176,5 +180,7 @@ def test_bunny_short_collection_env_settings_are_loaded(tmp_path: Path, monkeypa
     )
 
     assert cfg.cdn.bunny_stream is not None
-    assert cfg.cdn.bunny_stream.short_collection_id == "short-videos"
+    assert cfg.cdn.bunny_stream.media_library_id == 595425
+    assert cfg.cdn.bunny_stream.shorts_library_id == 595426
+    assert cfg.cdn.bunny_stream.shorts_collection_id == "short-videos"
     assert cfg.cdn.bunny_stream.short_video_max_duration_seconds == 150

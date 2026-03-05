@@ -1,0 +1,166 @@
+generator client {
+  provider = "prisma-client-py"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model PipelineRequest {
+  id                   String    @id @default(auto()) @map("_id") @db.ObjectId
+  legacyId             Int?      @unique
+  status               String
+  channelIdentifier    String
+  messageId            Int
+  title                String?
+  requestedBy          String
+  requestChatId        Int?
+  requestMessageId     Int?
+  pipelineJobLegacyId  Int?
+  pipelineJobObjectId  String?   @db.ObjectId
+  error                String?
+  completionNotifiedAt DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([channelIdentifier, messageId])
+}
+
+model PipelineJob {
+  id                     String    @id @default(auto()) @map("_id") @db.ObjectId
+  legacyId               Int?      @unique
+  telegramMessageId      Int
+  telegramChatId         String
+  telegramFileId         String?
+  telegramUniqueFileId   String?
+  originalFilename       String?
+  title                  String?
+  localPath              String?
+  processedPath          String?
+  bundleDir              String?
+  thumbnailPath          String?
+  mimeType               String?
+  fileSize               Int?
+  sha256                 String?
+  duration               Float?
+  width                  Int?
+  height                 Int?
+  status                 String
+  retriesCount           Int       @default(0)
+  lastError              String?
+  cdnUrl                 String?
+  cdnObjectKey           String?
+  nextAttemptAt          DateTime?
+  routingReason          String?
+  routingLibraryId       Int?
+  routingCollectionId    String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@unique([telegramChatId, telegramMessageId])
+  @@index([status, nextAttemptAt, createdAt])
+  @@index([sha256, status])
+}
+
+model PipelineState {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  key       String   @unique
+  value     String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+}
+
+model ScrapeProfile {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  profileKey           String   @unique
+  channelIdentifier    String
+  minHeight            Int
+  maxHeight            Int
+  minDurationSeconds   Int
+  maxDurationSeconds   Int
+  maxSizeBytes         Int
+  scanLimit            Int?
+  lastScannedMessageId Int?
+  totalScanned         Int      @default(0)
+  totalMatched         Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([channelIdentifier, updatedAt])
+}
+
+model ScrapeRun {
+  id                   String   @id @default(auto()) @map("_id") @db.ObjectId
+  profileKey           String
+  channelIdentifier    String
+  beforeMessageId      Int?
+  lastScannedMessageId Int?
+  targetSent           Int
+  scanned              Int      @default(0)
+  matched              Int      @default(0)
+  sent                 Int      @default(0)
+  skipped              Int      @default(0)
+  sendFailures         Int      @default(0)
+  skipReasonsJson      String?
+  sentTargetsJson      String?
+  sentMessageIdsJson   String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([profileKey, createdAt])
+  @@index([channelIdentifier, createdAt])
+}
+
+model ListenerCursor {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  chatId     String   @unique
+  lastSeenId Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model CreatorMapping {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  channelId    String   @unique
+  creatorSlug  String
+  channelTitle String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([creatorSlug])
+}
+
+model ProcessedTarget {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  channelId String
+  messageId Int
+  target    String?
+  createdAt DateTime @default(now())
+
+  @@unique([channelId, messageId])
+  @@index([createdAt])
+}
+
+model FlaggedContentEvent {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  channelId    String
+  messageId    Int
+  target       String
+  reason       String
+  evidenceJson String?
+  createdAt    DateTime @default(now())
+
+  @@index([channelId, messageId, createdAt])
+  @@index([createdAt])
+}
+
+model Category {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  slug        String   @unique
+  name        String
+  aliasesJson String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

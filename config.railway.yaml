@@ -4,7 +4,8 @@ legal:
   permission_acknowledged: true
 
 database:
-  path: /data/pipeline.db
+  # Shared Mongo database name (actual URI is provided by DATABASE_URL env var).
+  name: media_pipeline
 
 telegram:
   mode: user # bot | user
